@@ -1,0 +1,10 @@
+{
+	"name": "portkeeper",
+	"version": "0.1.0",
+	"description": "Attribue un port unique et stable à chaque service local, pour tous tes agents IA.",
+	"type": "module",
+	"private": true,
+	"bin": { "portkeeper": "portkeeper.mjs" },
+	"scripts": { "test": "node --test" },
+	"engines": { "node": ">=18" }
+}

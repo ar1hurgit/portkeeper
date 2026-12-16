@@ -1,0 +1,618 @@
+<!doctype html>
+<html lang="fr" data-theme="noir">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Portkeeper</title>
+<link rel="icon" href="data:,">
+<script>
+	// Avant le CSS, pour ne pas afficher le mauvais thème un instant.
+	document.documentElement.dataset.theme = localStorage.getItem("theme") === "clair" ? "clair" : "noir";
+</script>
+<style>
+:root {
+	color-scheme: dark;
+	--bg: #0c0c0d; --panel: #131315; --raised: #222225; --pick: #1c2638; --line: #ededed26;
+	--ink: #ededed; --sec: #a9a9af; --mute: #8e8e95; --other: #76767f;
+	--online: #3fb56f; --reserved: #7aa2f7; --zone: #7aa2f729; --danger: #f07a7a;
+}
+[data-theme="clair"] {
+	color-scheme: light;
+	--bg: #fafafa; --panel: #fff; --raised: #f0f0f2; --pick: #e3ebfd; --line: #18181b26;
+	--ink: #18181b; --sec: #52525b; --mute: #6b6b73; --other: #7c7c85;
+	--online: #15803d; --reserved: #1d4ed8; --zone: #1d4ed81f; --danger: #b91c1c;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/20px "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; font-variant-numeric: tabular-nums; }
+h1, h2, h3, p, ul, dl, dd { margin: 0; padding: 0; }
+ul { list-style: none; }
+button, input, textarea { font: inherit; color: inherit; }
+button, .link { display: inline-flex; align-items: center; height: 32px; padding: 0 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--ink); text-decoration: none; white-space: nowrap; cursor: pointer; }
+button:hover, .link:hover { background: var(--raised); }
+button:disabled { opacity: .5; cursor: default; }
+.primary, .primary:hover { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+.danger { color: var(--danger); }
+.text, .text:hover { display: inline; height: auto; padding: 0; border: 0; border-radius: 2px; background: none; text-decoration: underline; text-decoration-color: var(--other); text-underline-offset: 3px; }
+:focus-visible { outline: 2px solid var(--reserved); outline-offset: 2px; }
+.mute { color: var(--mute); }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+[hidden] { display: none !important; }
+
+.app { display: grid; grid-template-columns: 240px minmax(0, 1fr) 320px; min-height: 100vh; }
+
+/* Menu */
+.menu { position: sticky; top: 0; height: 100vh; overflow-y: auto; display: flex; flex-direction: column; padding: 20px 12px; background: var(--panel); border-right: 1px solid var(--line); }
+h1 { padding: 0 12px 16px; font-size: 16px; font-weight: 600; }
+.search { position: relative; }
+.search input { width: 100%; height: 36px; padding: 0 12px; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; }
+.search input::placeholder { color: var(--mute); opacity: 1; }
+.search input:not(:placeholder-shown) + kbd { display: none; }
+kbd { position: absolute; right: 8px; top: 8px; width: 20px; height: 20px; display: grid; place-items: center; font: inherit; font-size: 12px; line-height: 1; color: var(--mute); border: 1px solid var(--line); border-radius: 4px; pointer-events: none; }
+.menu h2 { padding: 20px 12px 4px; font-size: 13px; font-weight: 500; color: var(--mute); }
+.menu .search + ul { margin-top: 12px; }
+.menu li button { width: 100%; justify-content: space-between; gap: 8px; border: 0; background: none; color: var(--sec); }
+.menu li button:hover { background: var(--raised); }
+.menu li span:first-child { overflow: hidden; text-overflow: ellipsis; }
+.menu small { font-size: 13px; color: var(--mute); }
+.menu [aria-pressed="true"], .menu [aria-pressed="true"]:hover { background: var(--ink); color: var(--bg); }
+.menu [aria-pressed="true"] small { color: inherit; }
+#theme { margin-top: auto; align-self: flex-start; flex: none; }
+
+/* Carte : reste visible pendant qu'on parcourt la liste */
+.map { position: sticky; top: 0; z-index: 2; padding: 20px 24px 12px; background: var(--bg); border-bottom: 1px solid var(--line); }
+.strip { position: relative; height: 72px; overflow: hidden; border-bottom: 1px solid var(--other); border-radius: 4px 4px 0 0; cursor: crosshair; touch-action: pan-y; user-select: none; }
+.strip.port { cursor: pointer; }
+.strip > * { position: absolute; bottom: 0; left: var(--x); pointer-events: none; }
+.zone, .blocked, .brush { top: 0; width: var(--w); }
+.zone { background: var(--zone); }
+.blocked, .key.hatch::before { background: repeating-linear-gradient(135deg, var(--other) 0 1px, transparent 1px 4px); }
+.blocked { min-width: 3px; }
+.brush { background: var(--reserved); opacity: .3; }
+.tick { width: 2px; height: 20px; margin-left: -1px; background: var(--other); }
+.tick.off { height: 8px; }
+.tick.mine { width: 3px; height: 32px; background: var(--online); }
+.tick.mine.off { height: 16px; background: var(--reserved); }
+.tick.out { opacity: .4; }
+.tick.sel, .tick.hot { width: 4px; margin-left: -2px; height: 44px; z-index: 1; opacity: 1; }
+.tick.hot:not(.mine), .tick.sel:not(.mine) { background: var(--ink); }
+.strip .flag { top: 0; bottom: auto; padding: 0 6px; border-radius: 4px; background: var(--ink); color: var(--bg); font-size: 13px; font-weight: 500; white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; z-index: 2; }
+.axis { position: relative; height: 20px; margin-top: 4px; font-size: 12px; color: var(--mute); }
+.axis span { position: absolute; left: var(--x); transform: translateX(calc(var(--shift) * -1)); white-space: nowrap; }
+.legend { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; min-height: 32px; margin-top: 4px; font-size: 13px; color: var(--mute); }
+.key { display: flex; align-items: center; gap: 6px; }
+.key::before { content: ""; width: 3px; height: 12px; background: var(--other); }
+.key.off::before { height: 6px; }
+.key.mine::before { background: var(--online); }
+.key.mine.off::before { background: var(--reserved); }
+.key.area::before { width: 12px; background: var(--zone); }
+.key.hatch::before { width: 12px; }
+.zoom { margin-left: auto; height: 32px; display: flex; align-items: center; gap: 8px; }
+
+/* Liste */
+#error { margin: 16px 24px 0; padding: 8px 12px; border: 1px solid var(--danger); border-radius: 8px; color: var(--danger); }
+table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+th { height: 36px; text-align: left; font-size: 13px; font-weight: 400; color: var(--mute); }
+td { height: 48px; border-top: 1px solid var(--line); }
+tbody tr:first-child td { border-top: 0; }
+thead { border-bottom: 1px solid var(--line); }
+th, td { padding: 0 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+tr > :first-child { width: 84px; padding-left: 24px; }
+tr > :nth-child(2) { width: 18%; }
+tr > :nth-child(3) { width: 156px; }
+tr > :nth-child(4) { width: 22%; }
+td:nth-child(4) { color: var(--sec); }
+tr > :nth-child(6) { width: 116px; padding-right: 24px; text-align: right; }
+tbody tr { cursor: pointer; scroll-margin: 220px 0 24px; }
+tbody tr:hover, tbody tr.hot { background: var(--raised); }
+tbody tr.sel { background: var(--pick); }
+td .num, td .num:hover { height: 28px; margin-left: -6px; padding: 0 6px; border: 0; background: none; font-weight: 600; }
+td .btn { height: 28px; }
+td .about { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; white-space: normal; color: var(--sec); }
+.dot { display: inline-block; width: 8px; height: 8px; margin-right: 8px; border: 1.5px solid var(--mute); border-radius: 50%; }
+.dot.on { border-color: var(--online); background: var(--online); }
+.empty { padding: 32px 24px; color: var(--mute); }
+
+/* Fiche */
+.detail { position: sticky; top: 0; height: 100vh; overflow-y: auto; padding: 24px; background: var(--panel); border-left: 1px solid var(--line); }
+.number { margin-top: 8px; font-size: 40px; line-height: 48px; font-weight: 600; letter-spacing: -.02em; }
+.detail h2 { font-size: 16px; line-height: 24px; font-weight: 500; overflow-wrap: anywhere; }
+.detail .state { color: var(--sec); }
+.actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+.actions.quiet { margin-top: 24px; padding-top: 16px; border-top: 1px solid var(--line); }
+.detail .about { margin-top: 24px; font-size: 15px; line-height: 22px; white-space: pre-line; overflow-wrap: anywhere; }
+.detail dl { display: grid; gap: 12px; margin-top: 24px; }
+.detail dt { font-size: 13px; color: var(--mute); }
+.detail dd { overflow-wrap: anywhere; }
+form { margin-top: 24px; }
+form label { display: block; margin-bottom: 4px; }
+form input, form textarea { display: block; width: 100%; padding: 8px 12px; margin-bottom: 12px; background: var(--bg); border: 1px solid var(--other); border-radius: 8px; }
+form textarea { min-height: 96px; resize: vertical; }
+form .actions { margin-top: 0; }
+#close { display: none; float: right; }
+
+@media (max-width: 1100px) {
+	.app { grid-template-columns: 200px minmax(0, 1fr); }
+	.detail { position: fixed; inset: auto 0 0; z-index: 3; height: auto; max-height: 55vh; padding: 16px 24px; border: 0; border-top: 1px solid var(--other); border-radius: 12px 12px 0 0; }
+	.detail.none { display: none; }
+	.app:has(.detail:not(.none)) main { padding-bottom: 55vh; }
+	#close { display: inline-flex; }
+	.number { margin-top: 4px; font-size: 28px; line-height: 32px; }
+}
+@media (max-width: 760px) {
+	button:not(.text), .link, td .btn, td .num { height: 44px; }
+	kbd { display: none; }
+	.app { display: block; }
+	.menu { position: relative; height: auto; padding: 16px; border-right: 0; border-bottom: 1px solid var(--line); }
+	h1 { padding: 0 0 12px; line-height: 32px; }
+	#theme { position: absolute; top: 8px; right: 16px; }
+	.menu ul { display: flex; overflow-x: auto; scrollbar-width: none; }
+	.menu li { flex: none; }
+	.menu h2 { padding: 8px 12px 0; }
+	.map { position: static; padding: 16px; }
+	.axis span:nth-child(even) { display: none; }
+	.zoom { margin-left: 0; }
+	.actions .danger { margin-left: auto; }
+	table, tbody { display: block; }
+	thead { display: none; }
+	tr { display: grid; grid-template-columns: 64px minmax(0, 1fr) auto; align-items: center; padding: 8px 16px; border-top: 1px solid var(--line); }
+	tbody tr { scroll-margin: 24px 0 60vh; }
+	tr > :nth-child(n) { width: auto; height: auto; padding: 0; border: 0; }
+	td:nth-child(1) { grid-row: 1 / 3; }
+	td:nth-child(3) { grid-column: 2; grid-row: 2; }
+	td:nth-child(4) { grid-column: 2 / -1; grid-row: 3; }
+	td:nth-child(5) { grid-column: 2 / -1; grid-row: 4; }
+	td:nth-child(6) { grid-column: 3; grid-row: 1 / 3; }
+	#error { margin: 16px; }
+}
+</style>
+</head>
+<body>
+<div class="app">
+	<nav class="menu" aria-label="Filtres">
+		<h1>Portkeeper</h1>
+		<label class="search"><span class="sr">Rechercher un port, un projet ou un programme</span><input id="search" type="search" placeholder="Port, projet, programme"><kbd aria-hidden="true">/</kbd></label>
+		<ul id="filters"></ul>
+		<div id="projects-box"><h2>Projets</h2><ul id="projects"></ul></div>
+		<h2>Le reste</h2>
+		<ul id="rest"></ul>
+		<button id="theme" type="button"></button>
+	</nav>
+	<main>
+		<section class="map" aria-label="Carte des ports">
+			<div class="strip" id="strip" tabindex="0" role="slider" aria-label="Port choisi, flèches gauche et droite pour passer au suivant" aria-valuemin="0" aria-valuemax="65535"></div>
+			<div class="axis" id="axis" aria-hidden="true"></div>
+			<div class="legend">
+				<span class="key mine">Réservé, en ligne</span>
+				<span class="key mine off">Réservé, éteint</span>
+				<span class="key">Non réservé, en ligne</span>
+				<span class="key off">Non réservé, éteint</span>
+				<span class="key area">Nouveaux ports</span>
+				<span class="key hatch" id="blocked-key">Bloqué par Windows</span>
+				<span class="zoom"><span id="zoom-text"></span><button id="unzoom" type="button">Tout voir</button></span>
+			</div>
+		</section>
+		<p id="error" role="alert" hidden></p>
+		<table>
+			<thead><tr><th>Port</th><th>Service</th><th>État</th><th>Programme</th><th>Description</th><th><span class="sr">Action</span></th></tr></thead>
+			<tbody id="list"></tbody>
+		</table>
+		<p class="empty" id="empty">Lecture des ports…</p>
+	</main>
+	<aside class="detail none" id="panel" aria-label="Fiche du port"><button id="close" type="button">Fermer</button><div id="detail"></div></aside>
+</div>
+<script>
+const MAX_PORT = 65535;
+const REFRESH_MS = 10000;
+const PICK_PX = 14; // distance max entre la souris et un trait pour le viser
+const PICK_BLOCKED_PX = 3; // plus court dans une zone bloquée, sinon on ne peut pas la lire
+const DRAG_PX = 5;
+const MIN_ZOOM = 20;
+
+// Ce que lance un développeur passe avant les programmes de Windows.
+const DEV_PROGRAM = /^(node|python|pythonw|py|bun|deno|java|javaw|ruby|php|docker)\b/i;
+const isOff = (row) => row.state === "offline" || row.state === "seen";
+const isApp = (row) => row.name === null && !DEV_PROGRAM.test(row.program);
+const projectOf = (row) => row.name?.split("/")[0];
+
+/** Vues du menu. « Windows et applis » a la sienne et n'encombre pas les autres. */
+const FILTERS = {
+	all: ["Tous", (row) => !isApp(row)],
+	on: ["En ligne", (row) => !isApp(row) && !isOff(row)],
+	off: ["Éteints", (row) => !isApp(row) && isOff(row)],
+	reserved: ["Réservés", (row) => row.name !== null],
+	loose: ["Non réservés", (row) => !isApp(row) && row.name === null],
+};
+const APPS = ["Windows et applis", isApp];
+
+let data = { rows: [], blocked: [], range: [0, 0] };
+let view = "all"; // clé de FILTERS, "apps" ou "project:nom"
+let zoom = [0, MAX_PORT];
+let selected = Number(location.hash.slice(1)) || null; // #8765 ouvre directement cette fiche
+let hovered = null; // port visé, sur la carte ou dans la liste
+let pointer = null; // souris sur la carte, en ports
+let drag = null; // { from } pendant un glisser
+let refreshFailed = false;
+
+const $ = (id) => document.getElementById(id);
+const number = (value) => String(value).replace(/\B(?=(\d{3})+$)/g, "\u202f");
+const zoomed = () => zoom[0] !== 0 || zoom[1] !== MAX_PORT;
+const inZoom = (row) => row.port >= zoom[0] && row.port <= zoom[1];
+const percent = (port) => `${((port - zoom[0]) / (zoom[1] - zoom[0])) * 100}%`;
+
+/** Crée un élément. Les textes passent par textContent : les noms de programmes ne sont pas sûrs. */
+function el(tag, props = {}, ...children) {
+	const node = document.createElement(tag);
+	const { style = {}, ...rest } = props;
+	for (const [key, value] of Object.entries(rest)) {
+		if (key.startsWith("aria-")) node.setAttribute(key, value);
+		else node[key] = value;
+	}
+	for (const [key, value] of Object.entries(style)) node.style.setProperty(key, value);
+	node.append(...children.filter((child) => child !== null));
+	return node;
+}
+
+
+/** Remplace le contenu sans perdre le focus clavier. */
+function fill(box, nodes) {
+	const key = box.contains(document.activeElement) && document.activeElement.dataset.key;
+	box.replaceChildren(...nodes);
+	if (key) [...box.querySelectorAll("[data-key]")].find((node) => node.dataset.key === key)?.focus({ preventScroll: true });
+}
+
+function ago(date) {
+	if (!date) return "jamais";
+	const minutes = Math.round((Date.now() - new Date(date)) / 60000);
+	const format = new Intl.RelativeTimeFormat("fr", { numeric: "auto" });
+	if (minutes < 1) return "à l'instant";
+	if (minutes < 60) return format.format(-minutes, "minute");
+	if (minutes < 1440) return format.format(-Math.round(minutes / 60), "hour");
+	return format.format(-Math.round(minutes / 1440), "day");
+}
+
+function stateText(row) {
+	if (!isOff(row)) return "En ligne";
+	if (row.state === "seen") return `Vu ${ago(row.lastSeen)}`;
+	return row.lastSeen ? `Éteint, ${ago(row.lastSeen)}` : "Jamais lancé";
+}
+
+
+function testOf(key) {
+	if (key === "apps") return APPS[1];
+	if (key.startsWith("project:")) return (row) => projectOf(row) === key.slice(8);
+	return FILTERS[key][1];
+}
+
+/** Une recherche fouille tous les ports, quelle que soit la vue choisie. */
+function visibleRows() {
+	const query = $("search").value.trim().toLowerCase();
+	const test = query
+		? (row) => `${row.port} ${row.name ?? ""} ${row.program ?? ""} ${row.dir ?? ""} ${row.description ?? ""}`.toLowerCase().includes(query)
+		: testOf(view);
+	return data.rows
+		.filter((row) => inZoom(row) && test(row))
+		.sort((a, b) => (a.name === null) - (b.name === null) || (a.name ?? "").localeCompare(b.name ?? "") || isApp(a) - isApp(b) || a.port - b.port);
+}
+
+function drawMenu() {
+	const searching = $("search").value.trim() !== "";
+	const rows = data.rows.filter(inZoom);
+	const item = (key, label) => {
+		const button = el("button", { type: "button", "aria-pressed": !searching && key === view, onclick: () => {
+			view = key;
+			$("search").value = "";
+			draw();
+		} }, el("span", { textContent: label }), el("small", { textContent: rows.filter(testOf(key)).length }));
+		button.dataset.key = key;
+		return el("li", {}, button);
+	};
+	const projects = [...new Set(data.rows.map(projectOf).filter(Boolean))].sort();
+	fill($("filters"), Object.entries(FILTERS).map(([key, [label]]) => item(key, label)));
+	fill($("projects"), projects.map((name) => item(`project:${name}`, name)));
+	fill($("rest"), [item("apps", APPS[0])]);
+	$("projects-box").hidden = projects.length === 0;
+}
+
+const blockedAt = (port) => data.blocked.find(([start, end]) => port >= start && port <= end);
+
+/** Texte de l'étiquette de la carte, et l'endroit où la poser. */
+function mapFlag() {
+	const row = data.rows.find((r) => r.port === (hovered ?? (pointer === null ? selected : null)));
+	if (row && inZoom(row)) {
+		const near = pointer === null ? 0 : data.rows.filter((r) => r !== row && Math.abs(r.port - row.port) < portsIn(3)).length;
+		return [row.port, `${row.port} ${row.name ?? row.program}${near ? `, et ${near} tout près` : ""}`];
+	}
+	if (pointer === null) return null;
+	const range = blockedAt(pointer);
+	return [pointer, range ? `${range[0]} à ${range[1]}, bloqué par Windows` : `Rien vers ${number(pointer)}`];
+}
+
+function drawMap() {
+	const shown = new Set(visibleRows().map((row) => row.port));
+	const band = (className, [start, end]) => {
+		const from = Math.max(start, zoom[0]);
+		const to = Math.min(end, zoom[1]);
+		return from > to ? null : el("div", { className, style: { "--x": percent(from), "--w": `calc(${percent(to)} - ${percent(from)})` } });
+	};
+	const nodes = [band("zone", data.range), ...data.blocked.map((range) => band("blocked", range))];
+	for (const row of data.rows.filter(inZoom)) {
+		const classes = ["tick", row.name && "mine", isOff(row) && "off", !shown.has(row.port) && "out", row.port === selected && "sel", row.port === hovered && "hot"];
+		nodes.push(el("div", { className: classes.filter(Boolean).join(" "), style: { "--x": percent(row.port) } }));
+	}
+	const dragging = drag && Math.abs(pointer - drag.from) > portsIn(DRAG_PX);
+	const flag = dragging ? null : mapFlag();
+	if (dragging) nodes.push(band("brush", [drag.from, pointer].sort((a, b) => a - b)));
+	if (flag) nodes.push(el("div", { className: "flag", textContent: flag[1], style: { "--x": percent(flag[0]) } }));
+	$("strip").replaceChildren(...nodes.filter(Boolean));
+	$("strip").classList.toggle("port", pointer !== null && hovered !== null);
+	$("strip").setAttribute("aria-valuenow", selected ?? 0);
+	$("strip").setAttribute("aria-valuetext", selected ? `${selected} ${data.rows.find((r) => r.port === selected)?.name ?? ""}` : "Aucun");
+	// L'étiquette ne sort jamais de la carte.
+	const label = $("strip").querySelector(".flag");
+	if (label) label.style.left = `${Math.max(0, Math.min($("strip").clientWidth - label.offsetWidth, label.offsetLeft - label.offsetWidth / 2))}px`;
+
+	const rough = (zoom[1] - zoom[0]) / 5;
+	const power = 10 ** Math.floor(Math.log10(rough));
+	const step = power * [1, 2, 5, 10].find((factor) => factor * power >= rough / 1.5);
+	const marks = [];
+	for (let port = Math.ceil(zoom[0] / step) * step; port <= zoom[1]; port += step) {
+		marks.push(el("span", { textContent: number(port), style: { "--x": percent(port), "--shift": port - zoom[0] < step / 5 ? "0%" : zoom[1] - port < step / 5 ? "100%" : "50%" } }));
+	}
+	$("axis").replaceChildren(...marks);
+	$("blocked-key").hidden = data.blocked.length === 0;
+	$("unzoom").hidden = !zoomed();
+	$("zoom-text").textContent = zoomed() ? `Ports ${number(zoom[0])} à ${number(zoom[1])}` : "Glisse sur la carte pour zoomer";
+	for (const row of $("list").children) row.classList.toggle("hot", Number(row.dataset.port) === hovered);
+}
+
+function drawList() {
+	const rows = visibleRows();
+	const keyed = (node, key) => Object.assign(node.dataset, { key }) && node;
+	fill($("list"), rows.map((row) => {
+		const pick = keyed(el("button", { type: "button", className: "num", textContent: row.port, "aria-pressed": row.port === selected }), `row-${row.port}`);
+		let action = null;
+		if (row.name && !isOff(row)) action = openLink(row, "btn");
+		if (!row.name && !isApp(row)) action = el("button", { type: "button", className: "btn", textContent: "Réserver", onclick: (event) => {
+			event.stopPropagation();
+			select(row.port);
+			$("name").focus();
+		} });
+		const node = el("tr", { className: row.port === selected ? "sel" : "", onclick: () => select(row.port), onpointerenter: (event) => event.pointerType === "mouse" && hover(row.port), onpointerleave: () => hover(null) },
+			el("td", {}, pick),
+			el("td", { className: row.name ? "" : "mute", textContent: row.name ?? "Non réservé", title: row.name ?? "" }),
+			el("td", {}, el("i", { className: isOff(row) ? "dot" : "dot on", "aria-hidden": true }), stateText(row)),
+			el("td", { textContent: row.program ?? "", title: row.program ?? "" }),
+			el("td", {}, el("span", { className: "about", textContent: row.description ?? "" })),
+			el("td", {}, action && keyed(action, `do-${row.port}`)));
+		node.dataset.port = row.port;
+		return node;
+	}));
+	$("empty").hidden = rows.length > 0;
+	$("empty").textContent = zoomed() ? "Aucun port dans cette partie de la carte." : "Aucun port ne correspond.";
+}
+
+function openLink(row, className) {
+	return el("a", { className: `link ${className}`, href: `http://localhost:${row.port}`, target: "_blank", rel: "noreferrer", textContent: "Ouvrir", onclick: (event) => event.stopPropagation() });
+}
+
+function drawDetail() {
+	const row = data.rows.find((r) => r.port === selected);
+	$("panel").classList.toggle("none", !row);
+	if (!row) {
+		$("detail").replaceChildren(el("p", { className: "mute", textContent: "Choisis un port dans la liste ou sur la carte." }));
+		return;
+	}
+	const field = (label, value) => value ? el("div", {}, el("dt", { textContent: label }), el("dd", { textContent: value })) : null;
+	const button = (label, className, onclick) => el("button", { type: "button", textContent: label, className, onclick });
+	$("detail").replaceChildren(
+		el("p", { className: "state" }, el("i", { className: isOff(row) ? "dot" : "dot on", "aria-hidden": true }), `${stateText(row)}, ${row.name ? "réservé" : "non réservé"}`),
+		el("p", { className: "number", textContent: row.port }),
+		el("h2", { textContent: row.name ?? row.program }),
+		el("div", { className: "actions" },
+			isOff(row) ? null : openLink(row, "primary"),
+			button("Copier l'adresse", "", async (event) => {
+				await navigator.clipboard.writeText(`http://localhost:${row.port}`);
+				event.target.textContent = "Copié";
+			})),
+		...(row.name ? [about(row)] : []),
+		el("dl", {},
+			field("Programme", row.name && row.program && `${row.program}${row.pid ? ` (pid ${row.pid})` : ""}`),
+			field("Pid", !row.name && row.pid && String(row.pid)),
+			field("Dossier", row.dir),
+			field("Réservé le", row.created && new Date(row.created).toLocaleDateString("fr", { dateStyle: "long" }))),
+		row.name ? el("div", { className: "actions quiet" },
+			button("Changer de port", "", () => confirm(`Donner un autre port à ${row.name} ?\n\nSa config devra être mise à jour avec le nouveau.`) && act("move", { name: row.name })),
+			button("Libérer", "danger", () => confirm(`Supprimer la réservation de ${row.name} ?\n\nLe port ${row.port} pourra être donné à un autre service.`) && act("free", { name: row.name }))) : reserveForm(row));
+}
+
+function descriptionField(value = "") {
+	return [
+		el("label", { htmlFor: "description", textContent: "À quoi il sert" }),
+		el("textarea", { id: "description", maxLength: 500, value, placeholder: "Ex. traduit la voix en direct et affiche le texte" }),
+	];
+}
+
+
+/** Description du service, modifiable sur place. */
+function about(row) {
+	const box = el("div");
+	const edit = () => {
+		box.replaceChildren(el("form", { id: "edit", onsubmit: (event) => {
+			event.preventDefault();
+			act("describe", { name: row.name, description: $("description").value });
+		} }, ...descriptionField(row.description), el("div", { className: "actions" },
+			el("button", { className: "primary", textContent: "Enregistrer" }),
+			el("button", { type: "button", textContent: "Annuler", onclick: drawDetail }))));
+		$("description").focus();
+	};
+	box.append(el("p", { className: "about" },
+		el("span", { className: row.description ? "" : "mute", textContent: row.description || "Pas encore de description." }), " ",
+		el("button", { type: "button", className: "text", textContent: row.description ? "Modifier" : "Ajouter", "aria-label": row.description ? "Modifier la description" : "Ajouter une description", onclick: edit })));
+	return box;
+}
+
+function reserveForm(row) {
+	const input = el("input", { id: "name", placeholder: "projet/service", required: true, autocomplete: "off", spellcheck: false });
+	return el("form", { onsubmit: (event) => {
+		event.preventDefault();
+		act("reserve", { name: input.value.trim(), port: row.port, description: $("description").value });
+	} }, el("label", { htmlFor: "name", textContent: "Réserver ce port pour" }), input, ...descriptionField(), el("button", { className: "primary", textContent: "Réserver" }));
+}
+
+/** Redessine tout sauf la fiche, que seuls `select` et `refresh` touchent. */
+function draw() {
+	drawMenu();
+	drawList();
+	drawMap();
+}
+
+function hover(port) {
+	if (port === hovered) return;
+	hovered = port;
+	drawMap();
+}
+
+function select(port) {
+	selected = port;
+	history.replaceState(null, "", port ? `#${port}` : location.pathname);
+	draw();
+	drawDetail();
+}
+
+/** Choisit un port depuis la carte : change de vue s'il n'est pas dans la liste, puis l'y amène. */
+function reveal(port) {
+	const row = data.rows.find((r) => r.port === port);
+	if (!visibleRows().includes(row)) {
+		view = isApp(row) ? "apps" : "all";
+		$("search").value = "";
+	}
+	select(port);
+	$("list").querySelector(`[data-port="${port}"]`)?.scrollIntoView({ block: "nearest" });
+}
+
+function showError(message) {
+	$("error").textContent = message ?? "";
+	$("error").hidden = !message;
+}
+
+async function request(url, options) {
+	let response;
+	try {
+		response = await fetch(url, options);
+	} catch {
+		throw new Error("Portkeeper ne répond plus. Relance « portkeeper web ».");
+	}
+	const body = await response.json();
+	if (!response.ok) throw new Error(body.error);
+	return body;
+}
+
+async function refresh() {
+	try {
+		data = await request("/api/ports");
+	} catch (error) {
+		refreshFailed = true;
+		return showError(error.message);
+	}
+	// L'erreur d'une action reste affichée : on n'efface que celle de l'actualisation.
+	if (refreshFailed) showError();
+	refreshFailed = false;
+	// Ne pas effacer un texte en cours de saisie.
+	const typing = $("edit") || $("name")?.value || $("description")?.value;
+	if (!typing && !$("detail").contains(document.activeElement)) drawDetail();
+	draw();
+}
+
+async function act(action, body) {
+	for (const button of $("detail").querySelectorAll("button")) button.disabled = true;
+	try {
+		const { port } = await request(`/api/${action}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+		data = await request("/api/ports");
+		showError();
+		select(port);
+	} catch (error) {
+		showError(error.message);
+		for (const button of $("detail").querySelectorAll("button")) button.disabled = false;
+	}
+}
+
+
+/** Combien de ports tiennent dans ce nombre de pixels de carte. */
+function portsIn(pixels) {
+	return (pixels / $("strip").clientWidth) * (zoom[1] - zoom[0]);
+}
+
+function portAt(event) {
+	const x = event.clientX - $("strip").getBoundingClientRect().left;
+	return Math.max(zoom[0], Math.min(zoom[1], Math.round(zoom[0] + portsIn(x))));
+}
+
+function aim(event) {
+	pointer = portAt(event);
+	const distance = (row) => Math.abs(row.port - pointer);
+	const nearest = data.rows.filter(inZoom).reduce((best, row) => (best && distance(best) <= distance(row) ? best : row), null);
+	hovered = nearest && distance(nearest) <= portsIn(blockedAt(pointer) ? PICK_BLOCKED_PX : PICK_PX) ? nearest.port : null;
+	drawMap();
+}
+
+function setZoom(from, to) {
+	const pad = Math.max(0, Math.ceil((MIN_ZOOM - (to - from)) / 2));
+	zoom = [Math.max(0, from - pad), Math.min(MAX_PORT, to + pad)];
+	hovered = pointer = null;
+	draw();
+}
+
+function showTheme() {
+	$("theme").textContent = document.documentElement.dataset.theme === "noir" ? "Thème clair" : "Thème sombre";
+}
+
+// Carte : survoler pour lire, cliquer pour ouvrir la fiche, glisser pour zoomer.
+$("strip").addEventListener("pointerdown", (event) => {
+	if (event.button !== 0) return;
+	$("strip").setPointerCapture(event.pointerId);
+	drag = { from: portAt(event) };
+	aim(event);
+});
+$("strip").addEventListener("pointermove", aim);
+$("strip").addEventListener("pointerup", (event) => {
+	if (!drag) return;
+	aim(event);
+	const [from, to] = [drag.from, pointer].sort((a, b) => a - b);
+	drag = null;
+	if (to - from > portsIn(DRAG_PX)) return setZoom(from, to);
+	if (hovered !== null) reveal(hovered);
+});
+for (const type of ["pointerleave", "pointercancel"]) $("strip").addEventListener(type, () => {
+	drag = hovered = pointer = null;
+	drawMap();
+});
+$("strip").addEventListener("keydown", (event) => {
+	const step = { ArrowLeft: -1, ArrowRight: 1 }[event.key];
+	if (!step) return;
+	event.preventDefault();
+	const ports = data.rows.filter(inZoom).map((row) => row.port).sort((a, b) => a - b);
+	const next = step > 0 ? ports.find((port) => port > (selected ?? -1)) : ports.findLast((port) => port < (selected ?? MAX_PORT + 1));
+	if (next !== undefined) reveal(next);
+});
+$("unzoom").addEventListener("click", () => setZoom(0, MAX_PORT));
+$("close").addEventListener("click", () => select(null));
+$("search").addEventListener("input", draw);
+document.addEventListener("keydown", (event) => {
+	if (event.key !== "/" || event.target.matches("input, textarea")) return;
+	event.preventDefault();
+	$("search").focus();
+});
+$("theme").addEventListener("click", () => {
+	const theme = document.documentElement.dataset.theme === "noir" ? "clair" : "noir";
+	document.documentElement.dataset.theme = theme;
+	localStorage.setItem("theme", theme);
+	showTheme();
+});
+
+showTheme();
+refresh();
+setInterval(() => document.hidden || drag || refresh(), REFRESH_MS);
+document.addEventListener("visibilitychange", () => document.hidden || refresh());
+</script>
+</body>
+</html>
