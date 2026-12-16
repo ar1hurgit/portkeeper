@@ -17,7 +17,7 @@ const REGISTRY = path.join(HOME, "ports.json");
 const LOCK = path.join(HOME, "lock");
 const LOCK_STALE_MS = 15_000;
 
-// Au-dessus des ports par défaut (3000, 8080...), sous les ports éphémères de Linux (32768+).
+// Au-dessus des ports par défaut (3000, 8080...), sous ceux que Windows distribue au hasard (49152+).
 const RANGE_START = 10_000;
 const RANGE_END = 32_768;
 const BROWSER_BLOCKED = new Set([10_080]); // refusé par Chrome et Firefox
@@ -80,7 +80,7 @@ async function update(change) {
 			const waited = Date.now() - start;
 			// Windows répond aussi EPERM, un court instant, quand le verrou est en cours de suppression.
 			const denied = ["EACCES", "EPERM", "EROFS"].includes(error.code);
-			if (denied && (process.platform !== "win32" || waited > 2000)) {
+			if (denied && waited > 2000) {
 				throw new PortkeeperError(`Pas le droit d'écrire dans ${HOME}. Agent en sandbox : relance cette commande hors du sandbox.`);
 			}
 			if (!denied && error.code !== "EEXIST") throw error;
@@ -115,7 +115,7 @@ function describe(name, command = "") {
 	return `${base} ${target.split(/[\\/]+/).filter(Boolean).slice(-2).join("/")}`;
 }
 
-function scanWindows() {
+function scanPorts() {
 	const pids = new Map();
 	for (const line of run("netstat", ["-ano"]).split(/\r?\n/)) {
 		// L'adresse distante vide identifie une écoute, quelle que soit la langue de Windows.
@@ -127,39 +127,6 @@ function scanWindows() {
 	return [...pids].map(([port, pid]) => {
 		const found = processes.get(pid);
 		return { port, pid, program: found ? describe(found.Name, found.CommandLine ?? "") : "inconnu" };
-	});
-}
-
-function scanUnix() {
-	const pids = new Map();
-	if (process.platform === "linux") {
-		for (const line of run("ss", ["-ltnpH"]).split("\n")) {
-			const port = line.trim().split(/\s+/)[3]?.match(/:(\d+)$/)?.[1];
-			if (port) pids.set(Number(port), pids.get(Number(port)) ?? Number(line.match(/pid=(\d+)/)?.[1] ?? 0));
-		}
-	} else {
-		let output = "";
-		try {
-			output = run("lsof", ["-nP", "-iTCP", "-sTCP:LISTEN", "-Fpn"]);
-		} catch (error) {
-			if (error.status !== 1) throw error; // 1 = aucun port en écoute
-			output = error.stdout ?? "";
-		}
-		let pid = 0;
-		for (const line of output.split("\n")) {
-			if (line[0] === "p") pid = Number(line.slice(1));
-			if (line[0] === "n") pids.set(Number(line.split(":").pop()), pid);
-		}
-	}
-	const commands = new Map();
-	for (const line of run("ps", ["-eo", "pid=,args="]).split("\n")) {
-		const match = line.match(/^\s*(\d+)\s+(.*)$/);
-		if (match) commands.set(Number(match[1]), match[2]);
-	}
-	return [...pids].map(([port, pid]) => {
-		const command = commands.get(pid) ?? "";
-		const name = path.basename(command.split(" ")[0]) || "inconnu";
-		return { port, pid, program: describe(name, command) };
 	});
 }
 
@@ -183,7 +150,7 @@ function nameContainers(listeners) {
 function scan() {
 	let listeners;
 	try {
-		listeners = process.platform === "win32" ? scanWindows() : scanUnix();
+		listeners = scanPorts();
 	} catch (error) {
 		// Sans cette liste, on donnerait des ports déjà pris : mieux vaut échouer.
 		throw new PortkeeperError(`Impossible de lister les ports ouverts : ${error.message}`);
@@ -369,9 +336,8 @@ const WEB_NAME = "portkeeper/web";
 const WEB_HEADER = "x-portkeeper";
 const MAX_BODY = 10_000;
 
-/** Plages [début, fin] que Windows refuse (Hyper-V, WSL). Vide sur les autres systèmes. */
+/** Plages [début, fin] que Windows refuse (Hyper-V, WSL). */
 function blockedRanges() {
-	if (process.platform !== "win32") return [];
 	try {
 		const output = run("netsh", ["int", "ipv4", "show", "excludedportrange", "protocol=tcp"]);
 		return [...output.matchAll(/^\s*(\d+)\s+(\d+)\s*\*?\s*$/gm)].map((m) => [Number(m[1]), Number(m[2])]);
@@ -427,8 +393,7 @@ async function handle(request, response, port) {
 }
 
 function openBrowser(url) {
-	const [file, args] = { win32: ["cmd", ["/c", "start", "", url]], darwin: ["open", [url]] }[process.platform] ?? ["xdg-open", [url]];
-	spawn(file, args, { stdio: "ignore", detached: true, windowsHide: true }).on("error", () => {}).unref();
+	spawn("cmd", ["/c", "start", "", url], { stdio: "ignore", detached: true, windowsHide: true }).on("error", () => {}).unref();
 }
 
 /** Sert le tableau de bord sur son propre port réservé, accessible depuis cette machine seulement. */
@@ -473,7 +438,7 @@ function install() {
 			continue;
 		}
 		if (current) fs.unlinkSync(link);
-		fs.symlinkSync(SKILL_DIR, link, "junction"); // junction : pas besoin d'être admin sous Windows
+		fs.symlinkSync(SKILL_DIR, link, "junction"); // junction : pas besoin d'être admin
 		console.log(`ok ${agents} : ${link}`);
 	}
 	const npm = spawnSync("npm link", { shell: true, cwd: SKILL_DIR, encoding: "utf8" });
@@ -488,6 +453,7 @@ function install() {
 // --- Entrée -----------------------------------------------------------------
 
 async function main() {
+	if (process.platform !== "win32") throw new PortkeeperError("Portkeeper ne marche que sous Windows pour l'instant.");
 	const { values, positionals } = parseArgs({
 		allowPositionals: true,
 		options: {

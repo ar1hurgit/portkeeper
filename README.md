@@ -1,69 +1,74 @@
 # Portkeeper
 
-Les agents IA choisissent toujours les mêmes ports (3000, 8080, 8765...), et un service éteint n'a aucun moyen de dire que le sien est pris. Portkeeper tient le registre : chaque service a un port unique, réservé même quand il ne tourne pas.
+I got tired of managing my ports by hand, so I built this in one afternoon.
 
-Un seul skill pour **Claude Code, Codex, OpenCode et Antigravity**. Aucune dépendance, il faut juste Node 18+.
+AI agents always pick the same ports (3000, 8080, 8765...), and a service that is turned off can't tell anyone its port is taken. Portkeeper keeps the list: each service gets its own port, and keeps it even when it isn't running.
 
-## Installer
+It works as a skill for **Claude Code, Codex, OpenCode and Antigravity**.
 
-```sh
+It's a small personal project, so keep in mind:
+
+- **Windows only** for now.
+- The dashboard, the command messages and the skill itself are in French.
+
+## Install
+
+You need Windows and Node 18 or newer. There are no other dependencies.
+
+```bat
 git clone https://github.com/ar1hurgit/portkeeper
 cd portkeeper
 node portkeeper.mjs install
 ```
 
-Ça crée un lien vers ce dossier pour chaque agent, et la commande `portkeeper`. Garde le dossier : `git pull` suffit pour mettre à jour. Si tu le déplaces, relance `node portkeeper.mjs install`.
+This links the folder into each agent and adds the `portkeeper` command. Keep the folder: `git pull` is enough to update. If you move it, run `node portkeeper.mjs install` again.
 
-| Lien créé | Lu par |
+| Link | Used by |
 |---|---|
-| `~/.claude/skills/portkeeper` | Claude Code, OpenCode |
-| `~/.agents/skills/portkeeper` | Codex, OpenCode |
-| `~/.gemini/config/skills/portkeeper` | Antigravity |
+| `%USERPROFILE%\.claude\skills\portkeeper` | Claude Code, OpenCode |
+| `%USERPROFILE%\.agents\skills\portkeeper` | Codex, OpenCode |
+| `%USERPROFILE%\.gemini\config\skills\portkeeper` | Antigravity |
 
-Pour que les agents y pensent à chaque fois, ajoute cette ligne à ton `CLAUDE.md` ou `AGENTS.md` global :
+To help agents remember it, add this line to your global `CLAUDE.md` or `AGENTS.md`:
 
 ```md
-Avant d'utiliser un port local, lance `portkeeper get <projet>/<service>` (skill portkeeper).
+Before using a local port, run `portkeeper get <project>/<service>` (portkeeper skill).
 ```
 
-## Commandes
+## Commands
 
-```sh
-portkeeper get boutique/web               # son port, toujours le même
-portkeeper get boutique/web --desc "Le site de la boutique"   # dire à quoi il sert
-portkeeper get boutique/web --port 5173   # réserver un port précis
-portkeeper list                           # tout voir, même les services éteints
-portkeeper who 8765                       # qui est sur ce port ?
-portkeeper move boutique/web              # changer de port
-portkeeper free boutique/web              # supprimer la réservation
-portkeeper web                            # ouvrir le tableau de bord
-```
+| Command | What it does |
+|---|---|
+| `portkeeper get shop/web` | Gives the service its port, always the same one |
+| `portkeeper get shop/web --desc "The shop website"` | Says what the service is for |
+| `portkeeper get shop/web --port 5173` | Reserves a specific port |
+| `portkeeper list` | Shows everything, including services that are off |
+| `portkeeper who 8765` | Tells you what is on a port |
+| `portkeeper move shop/web` | Switches to another port |
+| `portkeeper free shop/web` | Removes the reservation |
+| `portkeeper web` | Opens the dashboard |
 
-Dans un script, `get` n'écrit que le numéro sur stdout :
+`get` prints only the port number to standard output, so you can use it in a batch file:
 
 ```bat
-for /f %%p in ('portkeeper get boutique/web') do set PORT=%%p
+for /f %%p in ('portkeeper get shop/web') do set PORT=%%p
 ```
 
-```sh
-PORT=$(portkeeper get boutique/web) npm run dev
-```
+## Dashboard
 
-## Tableau de bord
+`portkeeper web` opens a local page that only your machine can reach:
 
-`portkeeper web` ouvre une page locale, accessible seulement depuis ta machine :
+- **Menu**: search, and filter by state or project. Windows and desktop apps have their own section.
+- **Map**: hover over a port to see what uses it, click to open its details, drag to zoom in.
+- **List**: your services, running or not, with a button to open or reserve them.
+- **Details**: what the service does, its program and its folder. You can edit the description, change the port or free it.
 
-- **Menu** : recherche, filtres par état et par projet. Windows et les applis sont rangés à part.
-- **Carte** : survole un trait pour voir le programme, clique pour ouvrir sa fiche, glisse pour zoomer.
-- **Liste** : tous les services, même éteints, avec un bouton pour les ouvrir ou les réserver.
-- **Fiche** : à quoi sert le service, son programme et son dossier. On peut y modifier la description, changer de port ou le libérer.
+## Good to know
 
-## Bon à savoir
+- Ports are picked at random between 10000 and 32767. Portkeeper skips the ones that are reserved, in use, seen in the last 30 days or blocked by Windows (Hyper-V, WSL).
+- The list is saved in `%USERPROFILE%\.portkeeper\ports.json`. Nothing leaves your machine, and full command lines are never saved.
+- A reservation is not a lock. A program that ignores Portkeeper can still take the port, and `portkeeper get` will then tell you which one did.
 
-- Les ports sont tirés au hasard entre 10000 et 32767, en évitant ceux qui sont réservés, ouverts, vus depuis 30 jours ou bloqués par Windows (Hyper-V, WSL).
-- Le registre est dans `~/.portkeeper/ports.json`. Rien ne sort de ta machine, et les lignes de commande complètes ne sont pas enregistrées.
-- Une réservation n'est pas un verrou : un programme qui ignore Portkeeper peut toujours prendre le port. `portkeeper get` te prévient alors de qui l'occupe.
+## Uninstall
 
-## Désinstaller
-
-Supprime les trois liens ci-dessus et `~/.portkeeper`, puis lance `npm rm -g portkeeper`.
+Delete the three links above and `%USERPROFILE%\.portkeeper`, then run `npm rm -g portkeeper`.

@@ -1,10 +1,19 @@
 {
 	"name": "portkeeper",
 	"version": "0.1.0",
-	"description": "Attribue un port unique et stable à chaque service local, pour tous tes agents IA.",
+	"description": "One stable port per local service, shared by all your AI agents. Windows only.",
 	"type": "module",
 	"private": true,
-	"bin": { "portkeeper": "portkeeper.mjs" },
-	"scripts": { "test": "node --test" },
-	"engines": { "node": ">=18" }
+	"bin": {
+		"portkeeper": "portkeeper.mjs"
+	},
+	"scripts": {
+		"test": "node --test"
+	},
+	"engines": {
+		"node": ">=18"
+	},
+	"os": [
+		"win32"
+	]
 }
