@@ -234,6 +234,7 @@ async function get(name, options) {
 		const existing = Object.hasOwn(registry.services, name) ? registry.services[name] : undefined;
 		if (existing && (wanted === undefined || wanted === existing.port)) {
 			existing.description = description ?? existing.description;
+			if (options.dir) existing.dir = path.resolve(options.dir);
 			const user = listeners.get(existing.port);
 			if (user) warn(`Already listening on ${existing.port}: ${user.program} (pid ${user.pid}). If that is not ${name}: portkeeper move ${name}`);
 			else if (!(await canBind(existing.port))) warn(`${existing.port} is blocked by Windows. To change it: portkeeper move ${name}`);
@@ -426,7 +427,7 @@ function openBrowser(url) {
 const isDashboard = (port) => fetch(`http://127.0.0.1:${port}/`).then((r) => r.headers.has(WEB_HEADER), () => false);
 
 async function webInBackground(open) {
-	const port = await get(WEB_NAME, { defaultDir: SKILL_DIR });
+	const port = await get(WEB_NAME, { dir: SKILL_DIR });
 	const url = `http://localhost:${port}`;
 	if (!(await isDashboard(port))) {
 		spawn(process.execPath, [SCRIPT, "web", "--no-open"], { cwd: SKILL_DIR, detached: true, stdio: "ignore", windowsHide: true }).unref();
@@ -465,7 +466,7 @@ async function startup(state) {
 }
 
 async function web(open) {
-	const port = await get(WEB_NAME, { defaultDir: SKILL_DIR });
+	const port = await get(WEB_NAME, { dir: SKILL_DIR });
 	const url = `http://localhost:${port}`;
 	const server = http.createServer((request, response) => {
 		handle(request, response, port).catch((error) => {

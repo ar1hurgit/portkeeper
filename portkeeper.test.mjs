@@ -42,6 +42,8 @@ test("a service keeps its port, even when it is off", async () => {
 	assert.equal((await portkeeper("get", "app/web")).out, first.out);
 	const row = JSON.parse((await portkeeper("list", "--json")).out).find((r) => r.name === "app/web");
 	assert.equal(row.state, "offline");
+	await portkeeper("get", "app/web", "--dir", root);
+	assert.equal(JSON.parse((await portkeeper("list", "--json")).out).find((r) => r.name === "app/web").dir, root);
 });
 
 test("agents running in parallel all get a different port", async () => {
