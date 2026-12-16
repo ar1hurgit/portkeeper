@@ -1,6 +1,4 @@
 #!/usr/bin/env node
-// Portkeeper : registre des ports locaux, partagé par tous les agents IA de la machine.
-// Le registre (ports.json) garde les réservations même quand les services sont éteints.
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { randomInt } from "node:crypto";
 import fs from "node:fs";
@@ -8,40 +6,46 @@ import http from "node:http";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
+import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
-const SKILL_DIR = path.dirname(fileURLToPath(import.meta.url));
+const SCRIPT = fileURLToPath(import.meta.url);
+const SKILL_DIR = path.dirname(SCRIPT);
 const HOME = process.env.PORTKEEPER_HOME ?? path.join(os.homedir(), ".portkeeper");
 const REGISTRY = path.join(HOME, "ports.json");
 const LOCK = path.join(HOME, "lock");
 const LOCK_STALE_MS = 15_000;
 
-// Au-dessus des ports par défaut (3000, 8080...), sous ceux que Windows distribue au hasard (49152+).
 const RANGE_START = 10_000;
 const RANGE_END = 32_768;
-const BROWSER_BLOCKED = new Set([10_080]); // refusé par Chrome et Firefox
+const BROWSER_BLOCKED = new Set([10_080]);
 const MAX_PORT = 65_535;
 const MAX_DESCRIPTION = 500;
 
-// On ne mémorise les ports non réservés que dans la zone où tournent des services lancés à la main.
 const SEEN_MIN = 1024;
 const SEEN_MAX = 49_151;
-const SEEN_DAYS = 30;
+const DEFAULT_SEEN_DAYS = 30;
+const MAX_SEEN_DAYS = 3650;
 
-const HELP = `portkeeper : un port unique et stable par service
+const HELP = `portkeeper: one stable port per local service
 
-  portkeeper get <projet/service>              donne son port (le réserve la première fois)
-  portkeeper get <projet/service> --port 8765  réserve ce port précis
-         --adopt                              le programme qui écoute déjà dessus EST ce service
-         --desc "<texte>"                     ce que fait le service (remplace l'ancienne description)
-         --dir <dossier>                      dossier du projet (défaut : dossier courant)
-  portkeeper list [--json]                     réservations (en ligne ou non) et autres ports vus
-  portkeeper who <port>                        qui utilise ou réserve ce port
-  portkeeper move <projet/service>             change de port
-  portkeeper free <projet/service>             supprime la réservation
-  portkeeper web [--no-open]                   ouvre le tableau de bord
-  portkeeper install                           branche le skill dans Claude Code, Codex, OpenCode, Antigravity`;
+  portkeeper get <project/service>              print its port (reserved the first time)
+  portkeeper get <project/service> --port 8765  reserve this exact port
+         --adopt                               the program already listening on it IS this service
+         --desc "<text>"                       what the service does (replaces the old description)
+         --dir <folder>                        project folder (default: current folder)
+  portkeeper list [--json]                      reservations (running or not) and other known ports
+  portkeeper who <port>                         what uses or reserves this port
+  portkeeper move <project/service>             switch to another port
+  portkeeper free <project/service>             remove the reservation
+  portkeeper discover [--json]                  running services that have no name yet
+  portkeeper seen-days [days]                   how long to avoid a port after it was last seen (default: 30)
+  portkeeper web [--no-open]                    open the dashboard
+         --background                          run it without a window
+         --stop                                stop it
+  portkeeper startup on|off                     start the dashboard with Windows, without a window
+  portkeeper install [--startup|--no-startup]   link the skill into Claude Code, Codex, OpenCode, Antigravity`;
 
 class PortkeeperError extends Error {}
 
@@ -49,8 +53,6 @@ const now = () => new Date().toISOString();
 const warn = (message) => console.error(message);
 const run = (file, args) =>
 	execFileSync(file, args, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024, stdio: ["ignore", "pipe", "ignore"], windowsHide: true });
-
-// --- Registre ---------------------------------------------------------------
 
 function load() {
 	let text;
@@ -63,12 +65,10 @@ function load() {
 	try {
 		return JSON.parse(text);
 	} catch {
-		// Surtout ne pas repartir de zéro : ça effacerait toutes les réservations.
-		throw new PortkeeperError(`Registre illisible, corrige-le ou renomme-le : ${REGISTRY}`);
+		throw new PortkeeperError(`Unreadable registry, fix it or rename it: ${REGISTRY}`);
 	}
 }
 
-/** Lit le registre, applique `change`, puis l'enregistre. Verrouillé : deux agents ne peuvent pas prendre le même port. */
 async function update(change) {
 	const start = Date.now();
 	for (;;) {
@@ -78,13 +78,12 @@ async function update(change) {
 			break;
 		} catch (error) {
 			const waited = Date.now() - start;
-			// Windows répond aussi EPERM, un court instant, quand le verrou est en cours de suppression.
 			const denied = ["EACCES", "EPERM", "EROFS"].includes(error.code);
 			if (denied && waited > 2000) {
-				throw new PortkeeperError(`Pas le droit d'écrire dans ${HOME}. Agent en sandbox : relance cette commande hors du sandbox.`);
+				throw new PortkeeperError(`Not allowed to write to ${HOME}. Sandboxed agent: run this command again outside the sandbox.`);
 			}
 			if (!denied && error.code !== "EEXIST") throw error;
-			if (waited > LOCK_STALE_MS * 2) throw new PortkeeperError(`Registre verrouillé : ${LOCK}`);
+			if (waited > LOCK_STALE_MS * 2) throw new PortkeeperError(`Registry is locked: ${LOCK}`);
 			const age = Date.now() - (fs.statSync(LOCK, { throwIfNoEntry: false })?.mtimeMs ?? Date.now());
 			if (age > LOCK_STALE_MS) fs.rmSync(LOCK, { recursive: true, force: true });
 			await new Promise((resolve) => setTimeout(resolve, 50));
@@ -102,9 +101,6 @@ async function update(change) {
 	}
 }
 
-// --- Ports en écoute --------------------------------------------------------
-
-/** Nom court d'un programme. La commande complète n'est jamais gardée : elle peut contenir des tokens. */
 function describe(name, command = "") {
 	const base = name.replace(/\.exe$/i, "");
 	if (!/^(python|pythonw|py|node|bun|deno|java|javaw|ruby|php)[\d.]*$/i.test(base)) return base;
@@ -115,51 +111,52 @@ function describe(name, command = "") {
 	return `${base} ${target.split(/[\\/]+/).filter(Boolean).slice(-2).join("/")}`;
 }
 
+function scriptPath(command) {
+	const args = (command.match(/"[^"]*"|\S+/g) ?? []).slice(1).map((arg) => arg.replaceAll('"', ""));
+	return args.find((arg) => /^[a-z]:[\\/].*\.(m?[jt]s|cjs|py|rb|php|jar)$/i.test(arg));
+}
+
 function scanPorts() {
 	const pids = new Map();
 	for (const line of run("netstat", ["-ano"]).split(/\r?\n/)) {
-		// L'adresse distante vide identifie une écoute, quelle que soit la langue de Windows.
 		const match = line.match(/^\s*TCP\s+\S+:(\d+)\s+(?:0\.0\.0\.0|\[::\]):0\s+\S+\s+(\d+)/);
 		if (match && !pids.has(Number(match[1]))) pids.set(Number(match[1]), Number(match[2]));
 	}
-	const script = "[Console]::OutputEncoding=[Text.Encoding]::UTF8; Get-CimInstance Win32_Process | Select-Object ProcessId,Name,CommandLine | ConvertTo-Json -Compress";
+	const script = "[Console]::OutputEncoding=[Text.Encoding]::UTF8; Get-CimInstance Win32_Process | Select-Object ProcessId,Name,CommandLine,ExecutablePath | ConvertTo-Json -Compress";
 	const processes = new Map(JSON.parse(run("powershell", ["-NoProfile", "-Command", script])).map((p) => [p.ProcessId, p]));
 	return [...pids].map(([port, pid]) => {
 		const found = processes.get(pid);
-		return { port, pid, program: found ? describe(found.Name, found.CommandLine ?? "") : "inconnu" };
+		if (!found) return { port, pid, program: "unknown", path: null };
+		return { port, pid, program: describe(found.Name, found.CommandLine ?? ""), path: scriptPath(found.CommandLine ?? "") ?? found.ExecutablePath };
 	});
 }
 
-/** Remplace « com.docker.backend » par le nom du conteneur qui publie le port. */
 function nameContainers(listeners) {
 	const docker = listeners.filter((l) => /docker|wslrelay/i.test(l.program));
 	if (docker.length === 0) return;
-	const result = spawnSync("docker", ["ps", "--format", "{{.Names}}\t{{.Ports}}"], { encoding: "utf8", timeout: 4000, windowsHide: true });
+	const result = spawnSync("docker", ["ps", "--format", '{{.Names}}\t{{.Ports}}\t{{.Label "com.docker.compose.project.working_dir"}}'], { encoding: "utf8", timeout: 4000, windowsHide: true });
 	if (result.status !== 0) return;
 	for (const line of result.stdout.split(/\r?\n/)) {
-		const [name, ports = ""] = line.split("\t");
+		const [name, ports = "", folder] = line.split("\t");
 		for (const [, first, last] of ports.matchAll(/:(\d+)(?:-(\d+))?->/g)) {
 			for (const l of docker) {
-				if (l.port >= Number(first) && l.port <= Number(last ?? first)) l.program = `docker ${name}`;
+				if (l.port >= Number(first) && l.port <= Number(last ?? first)) Object.assign(l, { program: `docker ${name}`, path: folder || null });
 			}
 		}
 	}
 }
 
-/** Map port -> { port, pid, program } de tout ce qui écoute en TCP. */
 function scan() {
 	let listeners;
 	try {
 		listeners = scanPorts();
 	} catch (error) {
-		// Sans cette liste, on donnerait des ports déjà pris : mieux vaut échouer.
-		throw new PortkeeperError(`Impossible de lister les ports ouverts : ${error.message}`);
+		throw new PortkeeperError(`Could not list the open ports: ${error.message}`);
 	}
 	nameContainers(listeners);
 	return new Map(listeners.map((l) => [l.port, l]));
 }
 
-/** Faux aussi pour les plages bloquées par Windows (Hyper-V, WSL), invisibles dans netstat. */
 async function canBind(port) {
 	for (const host of ["0.0.0.0", "127.0.0.1"]) {
 		const ok = await new Promise((resolve) => {
@@ -172,18 +169,15 @@ async function canBind(port) {
 	return true;
 }
 
-// --- Logique ----------------------------------------------------------------
-
 const ownerOf = (registry, port) => Object.keys(registry.services).find((name) => registry.services[name].port === port);
 
-/** Met à jour les dates de passage, et retient les services jamais réservés pour les reconnaître une fois éteints. */
 function remember(registry, listeners) {
 	for (const { port, program } of listeners.values()) {
 		const owner = ownerOf(registry, port);
 		if (owner) registry.services[owner].lastSeen = now();
 		else if (port >= SEEN_MIN && port <= SEEN_MAX) registry.seen[port] = { program, lastSeen: now() };
 	}
-	const limit = Date.now() - SEEN_DAYS * 86_400_000;
+	const limit = Date.now() - (registry.seenDays ?? DEFAULT_SEEN_DAYS) * 86_400_000;
 	for (const [port, entry] of Object.entries(registry.seen)) {
 		if (Date.parse(entry.lastSeen) < limit || ownerOf(registry, Number(port))) delete registry.seen[port];
 	}
@@ -195,61 +189,64 @@ async function pickPort(registry, listeners) {
 		if (BROWSER_BLOCKED.has(port) || ownerOf(registry, port) || registry.seen[port] || listeners.has(port)) continue;
 		if (await canBind(port)) return port;
 	}
-	throw new PortkeeperError("Aucun port libre trouvé.");
+	throw new PortkeeperError("No free port found.");
 }
 
 function parseName(value) {
 	const name = value?.toLowerCase();
 	if (!name || !/^[\p{L}\d._-]+(\/[\p{L}\d._-]+)?$/u.test(name)) {
-		throw new PortkeeperError("Nom attendu : projet/service, par exemple traducteur/web");
+		throw new PortkeeperError("Expected a name like project/service, for example shop/web");
 	}
 	return name;
 }
 
 function parsePort(value) {
 	const port = Number(value);
-	if (!/^\d+$/.test(value ?? "") || port < 1 || port > MAX_PORT) throw new PortkeeperError(`Port invalide : ${value}`);
+	if (!/^\d+$/.test(value ?? "") || port < 1 || port > MAX_PORT) throw new PortkeeperError(`Invalid port: ${value}`);
 	return port;
 }
 
-/** undefined = ne pas toucher à la description, "" = l'effacer. */
 function parseDescription(value) {
 	if (value === undefined) return undefined;
 	if (typeof value !== "string" || value.trim().length > MAX_DESCRIPTION) {
-		throw new PortkeeperError(`Description attendue : ${MAX_DESCRIPTION} caractères maximum.`);
+		throw new PortkeeperError(`The description must be text, ${MAX_DESCRIPTION} characters at most.`);
 	}
 	return value.trim();
 }
 
 function mustExist(registry, name) {
-	if (!Object.hasOwn(registry.services, name)) throw new PortkeeperError(`Aucune réservation pour ${name}. Voir : portkeeper list`);
+	if (!Object.hasOwn(registry.services, name)) throw new PortkeeperError(`No reservation for ${name}. See: portkeeper list`);
 	return registry.services[name];
 }
 
-/** Réserve ou retrouve le port de `name`. `defaultDir` ne sert que si aucun dossier n'est déjà connu. */
 async function get(name, options) {
 	const listeners = scan();
 	const description = parseDescription(options.desc);
 	const wanted = options.port === undefined ? undefined : parsePort(options.port);
 	return update(async (registry) => {
 		remember(registry, listeners);
+		if (options.offer && !registry.discoverOffered) {
+			registry.discoverOffered = true;
+			const count = unnamed(registry, listeners).found.length;
+			if (count > 0) warn(`First use: ${count} running services have no name. Ask the user if you should name them all, then run: portkeeper discover`);
+		}
 		const existing = Object.hasOwn(registry.services, name) ? registry.services[name] : undefined;
 		if (existing && (wanted === undefined || wanted === existing.port)) {
 			existing.description = description ?? existing.description;
 			const user = listeners.get(existing.port);
-			if (user) warn(`Déjà en écoute sur ${existing.port} : ${user.program} (pid ${user.pid}). Si ce n'est pas ${name} : portkeeper move ${name}`);
-			else if (!(await canBind(existing.port))) warn(`${existing.port} est bloqué par le système. Pour en changer : portkeeper move ${name}`);
+			if (user) warn(`Already listening on ${existing.port}: ${user.program} (pid ${user.pid}). If that is not ${name}: portkeeper move ${name}`);
+			else if (!(await canBind(existing.port))) warn(`${existing.port} is blocked by Windows. To change it: portkeeper move ${name}`);
 			return existing.port;
 		}
 		if (wanted !== undefined) {
 			const owner = ownerOf(registry, wanted);
-			if (owner) throw new PortkeeperError(`${wanted} est réservé par ${owner}. Sans --port, portkeeper en choisit un libre.`);
+			if (owner) throw new PortkeeperError(`${wanted} is reserved by ${owner}. Without --port, portkeeper picks a free one.`);
 			const user = listeners.get(wanted);
 			if (user && !options.adopt) {
-				throw new PortkeeperError(`${wanted} est utilisé par ${user.program} (pid ${user.pid}). Si c'est bien ${name}, ajoute --adopt.`);
+				throw new PortkeeperError(`${wanted} is used by ${user.program} (pid ${user.pid}). If that is ${name}, add --adopt.`);
 			}
-			if (!user && !(await canBind(wanted))) throw new PortkeeperError(`${wanted} est bloqué par le système.`);
-			if (!user && registry.seen[wanted]) warn(`Attention : ${registry.seen[wanted].program} a déjà utilisé ${wanted}.`);
+			if (!user && !(await canBind(wanted))) throw new PortkeeperError(`${wanted} is blocked by Windows.`);
+			if (!user && registry.seen[wanted]) warn(`Warning: ${registry.seen[wanted].program} has used ${wanted} before.`);
 		}
 		const chosen = wanted ?? (await pickPort(registry, listeners));
 		registry.services[name] = {
@@ -278,7 +275,7 @@ async function move(name) {
 	return update(async (registry) => {
 		const service = mustExist(registry, name);
 		const next = await pickPort(registry, listeners);
-		warn(`${name} : ${service.port} -> ${next}. Pense à mettre à jour sa config.`);
+		warn(`${name}: ${service.port} -> ${next}. Remember to update its config.`);
 		service.port = next;
 		service.lastSeen = null;
 		return next;
@@ -293,7 +290,6 @@ async function free(name) {
 	});
 }
 
-/** Toutes les lignes connues. État : online | offline (réservés), unreserved | seen (non réservés). */
 async function snapshot() {
 	const listeners = scan();
 	return update((registry) => {
@@ -315,7 +311,7 @@ async function snapshot() {
 	});
 }
 
-const STATES = { online: "en ligne", offline: "hors ligne", unreserved: "en ligne, non réservé", seen: "éteint, non réservé" };
+const STATES = { online: "online", offline: "offline", unreserved: "online, not reserved", seen: "offline, not reserved" };
 
 function print(rows) {
 	for (const row of rows) {
@@ -324,30 +320,61 @@ function print(rows) {
 	}
 }
 
+function unnamed(registry, listeners) {
+	const windows = `${process.env.SystemRoot ?? "C:\\Windows"}\\`.toLowerCase();
+	const found = [];
+	const skipped = [];
+	for (const listener of [...listeners.values()].sort((a, b) => a.port - b.port)) {
+		if (ownerOf(registry, listener.port)) continue;
+		const isDocker = listener.program.startsWith("docker ");
+		const isWindows = !isDocker && (!listener.path || listener.path.toLowerCase().startsWith(windows));
+		(isWindows || listener.port > SEEN_MAX ? skipped : found).push(listener);
+	}
+	return { found, skipped };
+}
+
+async function discover(json) {
+	const listeners = scan();
+	const { found, skipped } = await update((registry) => {
+		remember(registry, listeners);
+		registry.discoverOffered = true;
+		return unnamed(registry, listeners);
+	});
+	if (json) return console.log(JSON.stringify(found, null, "\t"));
+	console.log(found.length ? `${found.length} running services have no name:\n` : "Every running service has a name.");
+	for (const { port, program, pid, path: where } of found) {
+		console.log(`${String(port).padStart(5)}  ${program.padEnd(34)}  pid ${String(pid).padEnd(6)}  ${where ?? ""}`);
+	}
+	if (skipped.length) console.log(`\nSkipped (Windows, protected, or a port that changes at every start): ${skipped.map((l) => `${l.port} ${l.program}`).join(", ")}`);
+	if (found.length) console.log('\nTo name one:\n  portkeeper get <project>/<service> --port <port> --adopt --dir <folder> --desc "<what it does>"');
+}
+
+async function seenDays(value) {
+	if (value === undefined) return load().seenDays ?? DEFAULT_SEEN_DAYS;
+	if (!/^\d+$/.test(value) || Number(value) > MAX_SEEN_DAYS) throw new PortkeeperError(`Expected a number of days between 0 and ${MAX_SEEN_DAYS}.`);
+	return update((registry) => (registry.seenDays = Number(value)));
+}
+
 async function who(port) {
 	const rows = (await snapshot()).filter((row) => row.port === port);
 	if (rows.length > 0) print(rows);
-	else console.log((await canBind(port)) ? `${port} est libre` : `${port} est bloqué par le système`);
+	else console.log((await canBind(port)) ? `${port} is free` : `${port} is blocked by Windows`);
 }
-
-// --- Tableau de bord --------------------------------------------------------
 
 const WEB_NAME = "portkeeper/web";
 const WEB_HEADER = "x-portkeeper";
 const MAX_BODY = 10_000;
 
-/** Plages [début, fin] que Windows refuse (Hyper-V, WSL). */
 function blockedRanges() {
 	try {
 		const output = run("netsh", ["int", "ipv4", "show", "excludedportrange", "protocol=tcp"]);
 		return [...output.matchAll(/^\s*(\d+)\s+(\d+)\s*\*?\s*$/gm)].map((m) => [Number(m[1]), Number(m[2])]);
 	} catch {
-		return []; // décoratif : la carte marche sans
+		return [];
 	}
 }
 
 const ACTIONS = {
-	// Cliquer sur un port ouvert pour lui donner un nom, c'est dire que ce programme est bien ce service.
 	reserve: ({ name, port, description }) => get(parseName(name), { port: String(port), adopt: true, desc: description }),
 	describe: ({ name, description }) => describeService(parseName(name), description),
 	move: ({ name }) => move(parseName(name)),
@@ -358,12 +385,12 @@ async function readJson(request) {
 	let text = "";
 	for await (const chunk of request) {
 		text += chunk;
-		if (text.length > MAX_BODY) throw new PortkeeperError("Requête trop longue.");
+		if (text.length > MAX_BODY) throw new PortkeeperError("Request too long.");
 	}
 	try {
 		return Object(JSON.parse(text));
 	} catch {
-		throw new PortkeeperError("JSON invalide.");
+		throw new PortkeeperError("Invalid JSON.");
 	}
 }
 
@@ -372,10 +399,9 @@ async function handle(request, response, port) {
 		response.writeHead(status, { "content-type": "application/json; charset=utf-8" });
 		response.end(JSON.stringify(body));
 	};
-	// Un site ouvert dans le navigateur ne doit pouvoir ni lire ni modifier le registre.
 	const hosts = [`localhost:${port}`, `127.0.0.1:${port}`];
 	const { host, origin } = request.headers;
-	if (!hosts.includes(host) || (origin && !hosts.some((h) => origin === `http://${h}`))) return reply(403, { error: "Accès refusé." });
+	if (!hosts.includes(host) || (origin && !hosts.some((h) => origin === `http://${h}`))) return reply(403, { error: "Access denied." });
 
 	if (request.method === "GET" && request.url === "/") {
 		response.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": "frame-ancestors 'none'", [WEB_HEADER]: "1" });
@@ -386,17 +412,57 @@ async function handle(request, response, port) {
 	}
 	const action = request.url.match(/^\/api\/(\w+)$/)?.[1];
 	if (request.method === "POST" && Object.hasOwn(ACTIONS, action ?? "")) {
-		if (!request.headers["content-type"]?.startsWith("application/json")) return reply(415, { error: "JSON attendu." });
+		if (!request.headers["content-type"]?.startsWith("application/json")) return reply(415, { error: "JSON expected." });
 		return reply(200, { port: await ACTIONS[action](await readJson(request)) });
 	}
-	return reply(404, { error: "Introuvable." });
+	return reply(404, { error: "Not found." });
 }
 
 function openBrowser(url) {
 	spawn("cmd", ["/c", "start", "", url], { stdio: "ignore", detached: true, windowsHide: true }).on("error", () => {}).unref();
 }
 
-/** Sert le tableau de bord sur son propre port réservé, accessible depuis cette machine seulement. */
+const isDashboard = (port) => fetch(`http://127.0.0.1:${port}/`).then((r) => r.headers.has(WEB_HEADER), () => false);
+
+async function webInBackground(open) {
+	const port = await get(WEB_NAME, { defaultDir: SKILL_DIR });
+	const url = `http://localhost:${port}`;
+	if (!(await isDashboard(port))) {
+		spawn(process.execPath, [SCRIPT, "web", "--no-open"], { cwd: SKILL_DIR, detached: true, stdio: "ignore", windowsHide: true }).unref();
+		const limit = Date.now() + 20_000;
+		while (!(await isDashboard(port))) {
+			if (Date.now() > limit) throw new PortkeeperError("The dashboard did not start. Run portkeeper web to see why.");
+			await new Promise((resolve) => setTimeout(resolve, 200));
+		}
+	}
+	console.log(`Dashboard running in the background: ${url}  (to stop it: portkeeper web --stop)`);
+	if (open) openBrowser(url);
+}
+
+async function stopWeb() {
+	const port = load().services[WEB_NAME]?.port;
+	if (!port || !(await isDashboard(port))) return console.log("The dashboard is not running.");
+	process.kill(scan().get(port).pid);
+	console.log("Dashboard stopped.");
+}
+
+const RUN_KEY = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+const RUN_NAME = "Portkeeper";
+const RUN_MAX = 260;
+
+async function startup(state) {
+	if (state === "off") {
+		const removed = spawnSync("reg", ["delete", RUN_KEY, "/v", RUN_NAME, "/f"], { windowsHide: true }).status === 0;
+		return console.log(removed ? "The dashboard no longer starts with Windows." : "The dashboard was not set to start with Windows.");
+	}
+	if (state !== "on") throw new PortkeeperError("Expected: portkeeper startup on, or portkeeper startup off");
+	const command = `conhost.exe --headless "${process.execPath}" "${SCRIPT}" web --no-open`;
+	if (command.length > RUN_MAX) throw new PortkeeperError("The path of this folder is too long to start with Windows. Move it somewhere shorter.");
+	run("reg", ["add", RUN_KEY, "/v", RUN_NAME, "/t", "REG_SZ", "/d", command, "/f"]);
+	console.log("ok the dashboard starts with Windows, without a window (to undo: portkeeper startup off)");
+	await webInBackground(false);
+}
+
 async function web(open) {
 	const port = await get(WEB_NAME, { defaultDir: SKILL_DIR });
 	const url = `http://localhost:${port}`;
@@ -404,25 +470,28 @@ async function web(open) {
 		handle(request, response, port).catch((error) => {
 			if (!(error instanceof PortkeeperError)) console.error(error);
 			response.writeHead(error instanceof PortkeeperError ? 400 : 500, { "content-type": "application/json; charset=utf-8" });
-			response.end(JSON.stringify({ error: error instanceof PortkeeperError ? error.message : "Erreur interne, voir le terminal." }));
+			response.end(JSON.stringify({ error: error instanceof PortkeeperError ? error.message : "Internal error, see the terminal." }));
 		});
 	});
 	try {
 		await new Promise((resolve, reject) => server.once("error", reject).listen(port, "127.0.0.1", resolve));
-		console.log(`Tableau de bord : ${url}  (Ctrl+C pour arrêter)`);
+		console.log(`Dashboard: ${url}  (Ctrl+C to stop)`);
 	} catch (error) {
-		const running = await fetch(`http://127.0.0.1:${port}/`).then((r) => r.headers.has(WEB_HEADER), () => false);
-		if (!running) throw new PortkeeperError(`Impossible d'ouvrir ${port} (${error.code}). Change de port : portkeeper move ${WEB_NAME}`);
-		console.log(`Tableau de bord déjà lancé : ${url}`);
+		if (!(await isDashboard(port))) throw new PortkeeperError(`Could not open ${port} (${error.code}). Change its port: portkeeper move ${WEB_NAME}`);
+		console.log(`Dashboard already running: ${url}`);
 	}
 	if (open) openBrowser(url);
 }
 
-// --- Installation -----------------------------------------------------------
+async function askStartup() {
+	const prompt = createInterface({ input: process.stdin, output: process.stdout });
+	const answer = await prompt.question("\nStart the dashboard with Windows, without a window? [Y/n] ");
+	prompt.close();
+	return !/^n/i.test(answer.trim());
+}
 
-function install() {
+async function install(wanted) {
 	const home = os.homedir();
-	// OpenCode lit aussi .claude/skills et .agents/skills : un lien de plus ferait doublon.
 	const targets = {
 		"Claude Code, OpenCode": path.join(home, ".claude", "skills"),
 		"Codex, OpenCode": path.join(home, ".agents", "skills"),
@@ -433,27 +502,29 @@ function install() {
 		fs.mkdirSync(directory, { recursive: true });
 		const current = fs.lstatSync(link, { throwIfNoEntry: false });
 		if (current && !current.isSymbolicLink()) {
-			warn(`!  ${agents} : ${link} existe déjà et n'est pas un lien, je n'y touche pas`);
+			warn(`!  ${agents}: ${link} already exists and is not a link, left untouched`);
 			process.exitCode = 1;
 			continue;
 		}
 		if (current) fs.unlinkSync(link);
-		fs.symlinkSync(SKILL_DIR, link, "junction"); // junction : pas besoin d'être admin
-		console.log(`ok ${agents} : ${link}`);
+		fs.symlinkSync(SKILL_DIR, link, "junction");
+		console.log(`ok ${agents}: ${link}`);
 	}
 	const npm = spawnSync("npm link", { shell: true, cwd: SKILL_DIR, encoding: "utf8" });
 	if (npm.status === 0) {
-		console.log("ok commande « portkeeper » disponible dans le terminal");
+		console.log("ok the portkeeper command is available in your terminal");
 	} else {
-		warn(`!  commande « portkeeper » non installée (npm link a échoué) :\n${npm.stderr}`);
+		warn(`!  the portkeeper command was not installed (npm link failed):\n${npm.stderr}`);
 		process.exitCode = 1;
 	}
+	if (wanted ?? (process.stdin.isTTY && (await askStartup()))) await startup("on");
+	else if (wanted === undefined && !process.stdin.isTTY) console.log("To start the dashboard with Windows, without a window: portkeeper startup on");
+	const count = unnamed(load(), scan()).found.length;
+	if (count > 0) console.log(`\n${count} running services have no name yet. Ask your agent: "use portkeeper to name all my running ports"`);
 }
 
-// --- Entrée -----------------------------------------------------------------
-
 async function main() {
-	if (process.platform !== "win32") throw new PortkeeperError("Portkeeper ne marche que sous Windows pour l'instant.");
+	if (process.platform !== "win32") throw new PortkeeperError("Portkeeper only runs on Windows for now.");
 	const { values, positionals } = parseArgs({
 		allowPositionals: true,
 		options: {
@@ -463,24 +534,33 @@ async function main() {
 			adopt: { type: "boolean" },
 			json: { type: "boolean" },
 			"no-open": { type: "boolean" },
+			background: { type: "boolean" },
+			stop: { type: "boolean" },
+			startup: { type: "boolean" },
+			"no-startup": { type: "boolean" },
 			help: { type: "boolean", short: "h" },
 		},
 	});
 	const [command, argument] = positionals;
 	if (values.help || !command) return console.log(HELP);
 	switch (command) {
-		// Seul le port sort sur stdout, pour les scripts.
-		case "get": return console.log(await get(parseName(argument), { ...values, defaultDir: process.cwd() }));
+		case "get": return console.log(await get(parseName(argument), { ...values, defaultDir: process.cwd(), offer: true }));
 		case "move": return console.log(await move(parseName(argument)));
-		case "free": return console.log(`${argument} libéré (${await free(parseName(argument))})`);
+		case "free": return console.log(`${argument} freed (${await free(parseName(argument))})`);
 		case "who": return who(parsePort(argument));
 		case "list": {
 			const rows = await snapshot();
 			return values.json ? console.log(JSON.stringify(rows, null, "\t")) : print(rows);
 		}
-		case "web": return web(!values["no-open"]);
-		case "install": return install();
-		default: throw new PortkeeperError(`Commande inconnue : ${command}\n\n${HELP}`);
+		case "discover": return discover(values.json);
+		case "seen-days": return console.log(await seenDays(argument));
+		case "web": {
+			if (values.stop) return stopWeb();
+			return values.background ? webInBackground(!values["no-open"]) : web(!values["no-open"]);
+		}
+		case "startup": return startup(argument);
+		case "install": return install(values["no-startup"] ? false : values.startup);
+		default: throw new PortkeeperError(`Unknown command: ${command}\n\n${HELP}`);
 	}
 }
 

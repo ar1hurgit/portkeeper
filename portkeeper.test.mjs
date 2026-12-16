@@ -1,4 +1,3 @@
-// Teste la vraie commande, avec un registre temporaire et de vrais ports ouverts.
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
 import fs from "node:fs";
@@ -31,7 +30,7 @@ async function listen(t) {
 	return server.address().port;
 }
 
-test("un service garde son port, même éteint", async () => {
+test("a service keeps its port, even when it is off", async () => {
 	const first = await portkeeper("get", "app/web");
 	assert.match(first.out, /^\d+$/);
 	assert.equal((await portkeeper("get", "app/web")).out, first.out);
@@ -39,35 +38,35 @@ test("un service garde son port, même éteint", async () => {
 	assert.equal(row.state, "offline");
 });
 
-test("des agents en parallèle reçoivent tous un port différent", async () => {
+test("agents running in parallel all get a different port", async () => {
 	const results = await Promise.all(Array.from({ length: 8 }, (_, i) => portkeeper("get", `app/s${i}`)));
 	assert.deepEqual(results.map((r) => r.code), Array(8).fill(0));
 	assert.equal(new Set(results.map((r) => r.out)).size, 8);
 	assert.equal(Object.keys(JSON.parse(fs.readFileSync(path.join(home, "ports.json"), "utf8")).services).length, 8);
 });
 
-test("un port réservé par un service éteint est refusé aux autres", async () => {
+test("a port reserved by a service that is off is refused to others", async () => {
 	const { out } = await portkeeper("get", "app/web");
-	const other = await portkeeper("get", "autre/web", "--port", out);
+	const other = await portkeeper("get", "other/web", "--port", out);
 	assert.equal(other.code, 1);
-	assert.match(other.err, /réservé par app\/web/);
+	assert.match(other.err, /reserved by app\/web/);
 });
 
-test("un port occupé demande --adopt", async (t) => {
+test("a busy port needs --adopt", async (t) => {
 	const port = String(await listen(t));
 	assert.equal((await portkeeper("get", "app/web", "--port", port)).code, 1);
 	assert.equal((await portkeeper("get", "app/web", "--port", port, "--adopt")).out, port);
-	assert.match((await portkeeper("who", port)).out, /en ligne\s+app\/web\s+node/);
+	assert.match((await portkeeper("who", port)).out, /online\s+app\/web\s+node/);
 });
 
-test("un registre abîmé n'est jamais écrasé", async () => {
+test("a damaged registry is never overwritten", async () => {
 	fs.mkdirSync(home, { recursive: true });
-	fs.writeFileSync(path.join(home, "ports.json"), "{oups");
+	fs.writeFileSync(path.join(home, "ports.json"), "{oops");
 	assert.equal((await portkeeper("get", "app/web")).code, 1);
-	assert.equal(fs.readFileSync(path.join(home, "ports.json"), "utf8"), "{oups");
+	assert.equal(fs.readFileSync(path.join(home, "ports.json"), "utf8"), "{oops");
 });
 
-test("le site réserve et libère, mais refuse les autres sites", async (t) => {
+test("the dashboard reserves and frees, but refuses other websites", async (t) => {
 	const occupied = await listen(t);
 	const child = spawn(process.execPath, [CLI, "web", "--no-open"], { env: { ...process.env, PORTKEEPER_HOME: home } });
 	t.after(() => child.kill());
@@ -76,7 +75,7 @@ test("le site réserve et libère, mais refuse les autres sites", async (t) => {
 		fetch(`${url}/api/${action}`, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) });
 	const find = async () => (await (await fetch(`${url}/api/ports`)).json()).rows.find((r) => r.port === occupied);
 
-	assert.equal((await post("reserve", { name: "app/web", port: occupied }, { origin: "http://mechant.test" })).status, 403);
+	assert.equal((await post("reserve", { name: "app/web", port: occupied }, { origin: "http://evil.test" })).status, 403);
 	assert.equal((await post("reserve", { name: "app/web", port: occupied }, { "content-type": "text/plain" })).status, 415);
 	assert.equal((await find()).state, "unreserved");
 	assert.equal((await post("reserve", { name: "app/web", port: occupied })).status, 200);
@@ -86,12 +85,44 @@ test("le site réserve et libère, mais refuse les autres sites", async (t) => {
 	assert.equal((await post("free", { name: "app/web" })).status, 400);
 });
 
-test("la description reste tant qu'on ne la remplace pas", async () => {
+test("the description stays until it is replaced", async () => {
 	const description = async () => JSON.parse((await portkeeper("list", "--json")).out).find((r) => r.name === "app/web").description;
-	await portkeeper("get", "app/web", "--desc", "Le site");
+	await portkeeper("get", "app/web", "--desc", "The site");
 	await portkeeper("get", "app/web");
 	await portkeeper("move", "app/web");
-	assert.equal(await description(), "Le site");
-	await portkeeper("get", "app/web", "--desc", "La boutique");
-	assert.equal(await description(), "La boutique");
+	assert.equal(await description(), "The site");
+	await portkeeper("get", "app/web", "--desc", "The shop");
+	assert.equal(await description(), "The shop");
+});
+
+test("discover lists unnamed services, and the first get offers it only once", async (t) => {
+	const port = await listen(t);
+	const first = await portkeeper("get", "app/web");
+	assert.match(first.err, /portkeeper discover/);
+	assert.match(first.out, /^\d+$/);
+	assert.doesNotMatch((await portkeeper("get", "app/web")).err, /portkeeper discover/);
+	const { out } = await portkeeper("discover");
+	assert.ok(out.includes(String(port)));
+	await portkeeper("get", "app/api", "--port", String(port), "--adopt");
+	assert.ok(!(await portkeeper("discover")).out.includes(String(port)));
+});
+
+test("the dashboard runs in the background and stops", async () => {
+	const url = (await portkeeper("web", "--background", "--no-open")).out.match(/http:\S+/)[0];
+	assert.equal((await fetch(url)).status, 200);
+	assert.match((await portkeeper("web", "--stop")).out, /stopped/);
+	await assert.rejects(fetch(url));
+});
+
+test("seen-days decides how long an unreserved port is remembered", async () => {
+	const lastSeen = new Date(Date.now() - 40 * 86_400_000).toISOString();
+	fs.mkdirSync(home, { recursive: true });
+	fs.writeFileSync(path.join(home, "ports.json"), JSON.stringify({ services: {}, seen: { 12345: { program: "old", lastSeen } } }));
+	const isKnown = async () => JSON.parse((await portkeeper("list", "--json")).out).some((r) => r.program === "old");
+	assert.equal((await portkeeper("seen-days")).out, "30");
+	assert.equal((await portkeeper("seen-days", "60")).out, "60");
+	assert.equal(await isKnown(), true);
+	await portkeeper("seen-days", "30");
+	assert.equal(await isKnown(), false);
+	assert.equal((await portkeeper("seen-days", "soon")).code, 1);
 });

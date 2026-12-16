@@ -9,7 +9,7 @@ It works as a skill for **Claude Code, Codex, OpenCode and Antigravity**.
 It's a small personal project, so keep in mind:
 
 - **Windows only** for now.
-- The dashboard, the command messages and the skill itself are in French.
+- The dashboard page is in French. Everything else is in English.
 
 ## Install
 
@@ -21,7 +21,9 @@ cd portkeeper
 node portkeeper.mjs install
 ```
 
-This links the folder into each agent and adds the `portkeeper` command. Keep the folder: `git pull` is enough to update. If you move it, run `node portkeeper.mjs install` again.
+This links the folder into each agent and adds the `portkeeper` command. It also asks if you want the dashboard to start with Windows, without a window. You can change your mind later with `portkeeper startup on` or `portkeeper startup off`.
+
+Keep the folder: `git pull` is enough to update. If you move it, run `node portkeeper.mjs install` again.
 
 | Link | Used by |
 |---|---|
@@ -35,6 +37,14 @@ To help agents remember it, add this line to your global `CLAUDE.md` or `AGENTS.
 Before using a local port, run `portkeeper get <project>/<service>` (portkeeper skill).
 ```
 
+## Name what is already running
+
+The first time an agent uses Portkeeper, it offers to name the services already running on your machine. You can also ask for it yourself:
+
+> Use portkeeper to name all my running ports
+
+The agent looks at each program's folder, then gives it a name and a short description of what it does. Windows itself and ports that change at every start are skipped.
+
 ## Commands
 
 | Command | What it does |
@@ -46,7 +56,12 @@ Before using a local port, run `portkeeper get <project>/<service>` (portkeeper 
 | `portkeeper who 8765` | Tells you what is on a port |
 | `portkeeper move shop/web` | Switches to another port |
 | `portkeeper free shop/web` | Removes the reservation |
+| `portkeeper discover` | Lists running services that have no name yet |
+| `portkeeper seen-days 60` | Changes how long a port is avoided after it was last seen |
 | `portkeeper web` | Opens the dashboard |
+| `portkeeper web --background` | Opens it without keeping a terminal window |
+| `portkeeper web --stop` | Stops it |
+| `portkeeper startup on` | Starts the dashboard with Windows, without a window |
 
 `get` prints only the port number to standard output, so you can use it in a batch file:
 
@@ -65,10 +80,11 @@ for /f %%p in ('portkeeper get shop/web') do set PORT=%%p
 
 ## Good to know
 
-- Ports are picked at random between 10000 and 32767. Portkeeper skips the ones that are reserved, in use, seen in the last 30 days or blocked by Windows (Hyper-V, WSL).
+- Ports are picked at random between 10000 and 32767. Portkeeper skips the ones that are reserved, in use, seen recently or blocked by Windows (Hyper-V, WSL).
+- "Recently" means the last 30 days. You can change it: `portkeeper seen-days 60` sets it to 60 days, and `portkeeper seen-days` shows the current value.
 - The list is saved in `%USERPROFILE%\.portkeeper\ports.json`. Nothing leaves your machine, and full command lines are never saved.
 - A reservation is not a lock. A program that ignores Portkeeper can still take the port, and `portkeeper get` will then tell you which one did.
 
 ## Uninstall
 
-Delete the three links above and `%USERPROFILE%\.portkeeper`, then run `npm rm -g portkeeper`.
+Run `portkeeper startup off` and `portkeeper web --stop`. Delete the three links above and `%USERPROFILE%\.portkeeper`, then run `npm rm -g portkeeper`.

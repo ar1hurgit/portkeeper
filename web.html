@@ -6,7 +6,6 @@
 <title>Portkeeper</title>
 <link rel="icon" href="data:,">
 <script>
-	// Avant le CSS, pour ne pas afficher le mauvais thème un instant.
 	document.documentElement.dataset.theme = localStorage.getItem("theme") === "clair" ? "clair" : "noir";
 </script>
 <style>
@@ -40,7 +39,6 @@ button:disabled { opacity: .5; cursor: default; }
 
 .app { display: grid; grid-template-columns: 240px minmax(0, 1fr) 320px; min-height: 100vh; }
 
-/* Menu */
 .menu { position: sticky; top: 0; height: 100vh; overflow-y: auto; display: flex; flex-direction: column; padding: 20px 12px; background: var(--panel); border-right: 1px solid var(--line); }
 h1 { padding: 0 12px 16px; font-size: 16px; font-weight: 600; }
 .search { position: relative; }
@@ -58,7 +56,6 @@ kbd { position: absolute; right: 8px; top: 8px; width: 20px; height: 20px; displ
 .menu [aria-pressed="true"] small { color: inherit; }
 #theme { margin-top: auto; align-self: flex-start; flex: none; }
 
-/* Carte : reste visible pendant qu'on parcourt la liste */
 .map { position: sticky; top: 0; z-index: 2; padding: 20px 24px 12px; background: var(--bg); border-bottom: 1px solid var(--line); }
 .strip { position: relative; height: 72px; overflow: hidden; border-bottom: 1px solid var(--other); border-radius: 4px 4px 0 0; cursor: crosshair; touch-action: pan-y; user-select: none; }
 .strip.port { cursor: pointer; }
@@ -88,7 +85,6 @@ kbd { position: absolute; right: 8px; top: 8px; width: 20px; height: 20px; displ
 .key.hatch::before { width: 12px; }
 .zoom { margin-left: auto; height: 32px; display: flex; align-items: center; gap: 8px; }
 
-/* Liste */
 #error { margin: 16px 24px 0; padding: 8px 12px; border: 1px solid var(--danger); border-radius: 8px; color: var(--danger); }
 table { width: 100%; border-collapse: collapse; table-layout: fixed; }
 th { height: 36px; text-align: left; font-size: 13px; font-weight: 400; color: var(--mute); }
@@ -112,7 +108,6 @@ td .about { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: ver
 .dot.on { border-color: var(--online); background: var(--online); }
 .empty { padding: 32px 24px; color: var(--mute); }
 
-/* Fiche */
 .detail { position: sticky; top: 0; height: 100vh; overflow-y: auto; padding: 24px; background: var(--panel); border-left: 1px solid var(--line); }
 .number { margin-top: 8px; font-size: 40px; line-height: 48px; font-weight: 600; letter-spacing: -.02em; }
 .detail h2 { font-size: 16px; line-height: 24px; font-weight: 500; overflow-wrap: anywhere; }
@@ -203,18 +198,16 @@ form .actions { margin-top: 0; }
 <script>
 const MAX_PORT = 65535;
 const REFRESH_MS = 10000;
-const PICK_PX = 14; // distance max entre la souris et un trait pour le viser
-const PICK_BLOCKED_PX = 3; // plus court dans une zone bloquée, sinon on ne peut pas la lire
+const PICK_PX = 14;
+const PICK_BLOCKED_PX = 3;
 const DRAG_PX = 5;
 const MIN_ZOOM = 20;
 
-// Ce que lance un développeur passe avant les programmes de Windows.
 const DEV_PROGRAM = /^(node|python|pythonw|py|bun|deno|java|javaw|ruby|php|docker)\b/i;
 const isOff = (row) => row.state === "offline" || row.state === "seen";
 const isApp = (row) => row.name === null && !DEV_PROGRAM.test(row.program);
 const projectOf = (row) => row.name?.split("/")[0];
 
-/** Vues du menu. « Windows et applis » a la sienne et n'encombre pas les autres. */
 const FILTERS = {
 	all: ["Tous", (row) => !isApp(row)],
 	on: ["En ligne", (row) => !isApp(row) && !isOff(row)],
@@ -225,12 +218,12 @@ const FILTERS = {
 const APPS = ["Windows et applis", isApp];
 
 let data = { rows: [], blocked: [], range: [0, 0] };
-let view = "all"; // clé de FILTERS, "apps" ou "project:nom"
+let view = "all";
 let zoom = [0, MAX_PORT];
-let selected = Number(location.hash.slice(1)) || null; // #8765 ouvre directement cette fiche
-let hovered = null; // port visé, sur la carte ou dans la liste
-let pointer = null; // souris sur la carte, en ports
-let drag = null; // { from } pendant un glisser
+let selected = Number(location.hash.slice(1)) || null;
+let hovered = null;
+let pointer = null;
+let drag = null;
 let refreshFailed = false;
 
 const $ = (id) => document.getElementById(id);
@@ -239,7 +232,6 @@ const zoomed = () => zoom[0] !== 0 || zoom[1] !== MAX_PORT;
 const inZoom = (row) => row.port >= zoom[0] && row.port <= zoom[1];
 const percent = (port) => `${((port - zoom[0]) / (zoom[1] - zoom[0])) * 100}%`;
 
-/** Crée un élément. Les textes passent par textContent : les noms de programmes ne sont pas sûrs. */
 function el(tag, props = {}, ...children) {
 	const node = document.createElement(tag);
 	const { style = {}, ...rest } = props;
@@ -252,8 +244,6 @@ function el(tag, props = {}, ...children) {
 	return node;
 }
 
-
-/** Remplace le contenu sans perdre le focus clavier. */
 function fill(box, nodes) {
 	const key = box.contains(document.activeElement) && document.activeElement.dataset.key;
 	box.replaceChildren(...nodes);
@@ -276,14 +266,12 @@ function stateText(row) {
 	return row.lastSeen ? `Éteint, ${ago(row.lastSeen)}` : "Jamais lancé";
 }
 
-
 function testOf(key) {
 	if (key === "apps") return APPS[1];
 	if (key.startsWith("project:")) return (row) => projectOf(row) === key.slice(8);
 	return FILTERS[key][1];
 }
 
-/** Une recherche fouille tous les ports, quelle que soit la vue choisie. */
 function visibleRows() {
 	const query = $("search").value.trim().toLowerCase();
 	const test = query
@@ -315,7 +303,6 @@ function drawMenu() {
 
 const blockedAt = (port) => data.blocked.find(([start, end]) => port >= start && port <= end);
 
-/** Texte de l'étiquette de la carte, et l'endroit où la poser. */
 function mapFlag() {
 	const row = data.rows.find((r) => r.port === (hovered ?? (pointer === null ? selected : null)));
 	if (row && inZoom(row)) {
@@ -347,7 +334,6 @@ function drawMap() {
 	$("strip").classList.toggle("port", pointer !== null && hovered !== null);
 	$("strip").setAttribute("aria-valuenow", selected ?? 0);
 	$("strip").setAttribute("aria-valuetext", selected ? `${selected} ${data.rows.find((r) => r.port === selected)?.name ?? ""}` : "Aucun");
-	// L'étiquette ne sort jamais de la carte.
 	const label = $("strip").querySelector(".flag");
 	if (label) label.style.left = `${Math.max(0, Math.min($("strip").clientWidth - label.offsetWidth, label.offsetLeft - label.offsetWidth / 2))}px`;
 
@@ -432,8 +418,6 @@ function descriptionField(value = "") {
 	];
 }
 
-
-/** Description du service, modifiable sur place. */
 function about(row) {
 	const box = el("div");
 	const edit = () => {
@@ -459,7 +443,6 @@ function reserveForm(row) {
 	} }, el("label", { htmlFor: "name", textContent: "Réserver ce port pour" }), input, ...descriptionField(), el("button", { className: "primary", textContent: "Réserver" }));
 }
 
-/** Redessine tout sauf la fiche, que seuls `select` et `refresh` touchent. */
 function draw() {
 	drawMenu();
 	drawList();
@@ -479,7 +462,6 @@ function select(port) {
 	drawDetail();
 }
 
-/** Choisit un port depuis la carte : change de vue s'il n'est pas dans la liste, puis l'y amène. */
 function reveal(port) {
 	const row = data.rows.find((r) => r.port === port);
 	if (!visibleRows().includes(row)) {
@@ -514,10 +496,8 @@ async function refresh() {
 		refreshFailed = true;
 		return showError(error.message);
 	}
-	// L'erreur d'une action reste affichée : on n'efface que celle de l'actualisation.
 	if (refreshFailed) showError();
 	refreshFailed = false;
-	// Ne pas effacer un texte en cours de saisie.
 	const typing = $("edit") || $("name")?.value || $("description")?.value;
 	if (!typing && !$("detail").contains(document.activeElement)) drawDetail();
 	draw();
@@ -536,8 +516,6 @@ async function act(action, body) {
 	}
 }
 
-
-/** Combien de ports tiennent dans ce nombre de pixels de carte. */
 function portsIn(pixels) {
 	return (pixels / $("strip").clientWidth) * (zoom[1] - zoom[0]);
 }
@@ -566,7 +544,6 @@ function showTheme() {
 	$("theme").textContent = document.documentElement.dataset.theme === "noir" ? "Thème clair" : "Thème sombre";
 }
 
-// Carte : survoler pour lire, cliquer pour ouvrir la fiche, glisser pour zoomer.
 $("strip").addEventListener("pointerdown", (event) => {
 	if (event.button !== 0) return;
 	$("strip").setPointerCapture(event.pointerId);

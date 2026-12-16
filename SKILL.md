@@ -1,58 +1,75 @@
 ---
 name: portkeeper
-description: Use BEFORE choosing, hardcoding or opening any local network port - starting a dev server, API, database, docker container, websocket or MCP server, writing a launch script, .env, vite or compose config - even if the user gives the port number. Also on EADDRINUSE or "port already in use". Aussi quand l'utilisateur dit "lance le serveur", "mets-le sur le port X", "port déjà utilisé", "quel port", "c'est quoi qui tourne sur".
+description: Use BEFORE choosing, hardcoding or opening any local network port - starting a dev server, API, database, docker container, websocket or MCP server, writing a launch script, .env, vite or compose config - even if the user gives the port number. Also on EADDRINUSE or "port already in use", when the user asks which port a service uses or what is running on a port, or wants their running ports named and described.
 ---
 
 # Portkeeper
 
-Chaque service local a un port à lui, réservé même quand il est éteint. Ne choisis jamais un port de tête : 3000, 8000, 8080 ou 8765 sont ceux que tous les agents choisissent, et le port d'un service éteint a l'air libre alors qu'il ne l'est pas.
+Every local service has its own port, reserved even when the service is off. Never pick a port from memory: 3000, 8000, 8080 and 8765 are the ones every agent picks, and the port of a service that is off looks free when it isn't.
 
-## Lancer ou créer un service
+## Start or create a service
 
-1. Demande son port, depuis le dossier du projet :
+1. Ask for its port, from the project folder:
    ```sh
-   portkeeper get <projet>/<service> --desc "<à quoi il sert>"
+   portkeeper get <project>/<service> --desc "<what it does>"
    ```
-   Le port sort seul sur stdout. La même commande redonne toujours le même port. La description s'affiche dans le tableau de bord : une ou deux phrases simples, dans la langue de l'utilisateur, sur ce que le service fait pour lui. Jamais de mot de passe ni de token dedans.
+   Only the port goes to stdout. The same command always gives the same port. The description is shown in the dashboard: one or two plain sentences, in the user's language, about what the service does for them. Never put a password or token in it.
 
-   Mauvais : `--desc "Serveur FastAPI uvicorn"`
-   Bon : `--desc "Enregistre les commandes de la boutique. Le site ne marche pas sans lui."`
+   Bad: `--desc "FastAPI uvicorn server"`
+   Good: `--desc "Saves the shop's orders. The website does not work without it."`
 
-   Un nom par port : `boutique/web`, `boutique/api`, `boutique/db`.
-2. Écris ce port dans la config du projet (`.env`, script de lancement, compose) et partout où un autre service s'y connecte.
-3. Donne l'URL complète à l'utilisateur.
+   One name per port: `shop/web`, `shop/api`, `shop/db`.
+2. Write that port in the project's config (`.env`, launch script, compose) and everywhere another service connects to it.
+3. Give the user the full URL.
 
-Avant de créer un nom, regarde `portkeeper list` : le projet en a peut-être déjà un.
+Before creating a name, check `portkeeper list`: the project may already have one.
 
-Si `portkeeper` est introuvable, utilise `node <dossier de ce skill>/portkeeper.mjs` à la place. Si elle n'a pas le droit d'écrire ou de lister les ports, demande à la lancer hors du sandbox : n'invente pas un port pour contourner.
+If `portkeeper` is not found, use `node <this skill's folder>/portkeeper.mjs` instead. If it is not allowed to write or to list ports, ask to run it outside the sandbox. Don't make up a port to get around it.
 
-## L'utilisateur impose un port, ou il est déjà dans le code
+## Name what is already running
+
+The first `portkeeper get` on a machine may print "First use: N running services have no name". Finish the current task, then ask the user once if you should name them all. Do it only if they agree, or if they asked for it themselves.
+
+1. `portkeeper discover` lists the running services without a name, each with its program and a path. For docker, the path is the compose project folder.
+2. Find out what each one does by reading its project (README, launch script, compose file). When the path only points to `python.exe` or similar, look up the process by its pid to find the script. Don't guess from the name.
+3. Name it. This only writes to the registry: it does not stop, move or change the running program.
+   ```sh
+   portkeeper get <project>/<service> --port <port> --adopt --dir <folder> --desc "<what it does>"
+   ```
+   For installed apps such as Discord or Steam, use `apps/<name>`.
+4. Show the user the result, and list the ones you could not identify instead of inventing a description.
+
+## The user wants a specific port, or it is already in the code
 
 ```sh
-portkeeper get boutique/web --port 5173
+portkeeper get shop/web --port 5173
 ```
 
-- **Réservé par un autre service** : dis à l'utilisateur lequel, et propose le port que donne la commande sans `--port`.
-- **Utilisé par un programme** : si c'est bien ce service qui tourne déjà, ajoute `--adopt`. Sinon, même réponse que ci-dessus.
+- **Reserved by another service**: tell the user which one, and offer the port given by the command without `--port`.
+- **Used by a program**: if it really is this service already running, add `--adopt`. Otherwise, same answer as above.
 
-## Port déjà utilisé
+## Port already in use
 
-`portkeeper who <port>` dit qui l'occupe. Ensuite, `portkeeper move <projet>/<service>` donne un autre port à ton service : mets à jour sa config.
+`portkeeper who <port>` tells what is using it. Then `portkeeper move <project>/<service>` gives your service another port: update its config.
 
-Mauvais : `taskkill` sur ce qui occupe 8765, ou essayer 8766, puis 8767.
-Bon : « 8765 est pris par `python trend`. J'ai mis traducteur/web sur 21437 et mis à jour lancer.bat. »
+Bad: running `taskkill` on whatever uses 8765, or trying 8766, then 8767.
+Good: "8765 is used by `python trend`. I moved translator/web to 21437 and updated start.bat."
 
-## L'utilisateur veut voir ses ports
+## The user wants to see their ports
 
-`portkeeper web` ouvre le tableau de bord. La commande ne rend pas la main : lance-la en arrière-plan et donne l'URL.
+`portkeeper web --background` opens the dashboard without a terminal window. Give the user the URL.
 
-S'il demande ce que fait un port ou veut des descriptions, lis le projet (README, script de lancement) avant d'écrire, sans deviner à partir du nom. Service déjà réservé : `portkeeper get <nom> --desc "..."`. Pas encore réservé : ajoute `--port <port> --adopt --dir <dossier>`.
+To describe a service that is already reserved: `portkeeper get <name> --desc "..."`.
 
-## Demande d'abord à l'utilisateur
+## Installing Portkeeper for the user
 
-- Avant d'arrêter un programme que tu n'as pas lancé toi-même.
-- Avant `portkeeper free`, ou `portkeeper move` sur un service d'un autre projet.
+Ask if they want the dashboard to start with Windows, without a window, then run `node portkeeper.mjs install --startup` or `node portkeeper.mjs install --no-startup`.
+
+## Ask the user first
+
+- Before stopping a program you did not start yourself.
+- Before `portkeeper free`, or `portkeeper move` on a service from another project.
 
 ## Exceptions
 
-Garde le port fixe si un outil extérieur l'impose (URL de callback OAuth, plugin, port de jeu), mais réserve-le avec `--port`. Pas besoin de réserver un port choisi par le système (port 0) dans un test. Une préférence de l'utilisateur passe avant tout ce document.
+Keep the fixed port when an outside tool requires it (OAuth callback URL, plugin, game port), but reserve it with `--port`. No need to reserve a port chosen by the system (port 0) in a test. The user's preference overrides this whole document.
