@@ -24,7 +24,7 @@ Every local service has its own port, reserved even when the service is off. Nev
 
 Before creating a name, check `portkeeper list`: the project may already have one.
 
-If `portkeeper` is not found, use `node <this skill's folder>/portkeeper.mjs` instead. If it is not allowed to write or to list ports, ask to run it outside the sandbox. Don't make up a port to get around it.
+If `portkeeper` is not found, use `node <this skill's folder>/portkeeper.mjs` instead. It can't run inside Codex's Windows sandbox, so in Codex ask right away to run it outside the sandbox. Do the same anywhere it is not allowed to write or to list ports. Don't make up a port to get around it.
 
 ## Name what is already running
 

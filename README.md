@@ -38,6 +38,8 @@ To help agents remember it, add this line to your global `CLAUDE.md` or `AGENTS.
 Before using a local port, run `portkeeper get <project>/<service>` (portkeeper skill).
 ```
 
+**Codex** asks for your permission before it runs Portkeeper, because its Windows sandbox blocks Node scripts. Accept it, otherwise Codex can't get a port.
+
 ## Name what is already running
 
 The first time an agent uses Portkeeper, it offers to name the services already running on your machine. You can also ask for it yourself:
