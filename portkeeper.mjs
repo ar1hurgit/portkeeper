@@ -45,7 +45,8 @@ const HELP = `portkeeper: one stable port per local service
          --background                          run it without a window
          --stop                                stop it
   portkeeper startup on|off                     start the dashboard with Windows, without a window
-  portkeeper install [--startup|--no-startup]   link the skill into Claude Code, Codex, OpenCode, Antigravity`;
+  portkeeper install [--startup|--no-startup]   link the skill into Claude Code, Codex, OpenCode, Antigravity
+  portkeeper uninstall                          remove everything except your list of ports`;
 
 class PortkeeperError extends Error {}
 
@@ -490,16 +491,43 @@ async function askStartup() {
 	return !/^n/i.test(answer.trim());
 }
 
+const SKILL_LINKS = {
+	"Claude Code, OpenCode": path.join(os.homedir(), ".claude", "skills", "portkeeper"),
+	"Codex, OpenCode": path.join(os.homedir(), ".agents", "skills", "portkeeper"),
+	"Antigravity": path.join(os.homedir(), ".gemini", "config", "skills", "portkeeper"),
+};
+
+const npm = (command) => spawnSync(`npm ${command}`, { shell: true, cwd: SKILL_DIR, encoding: "utf8", windowsHide: true });
+
+function npmPackage() {
+	const root = npm("root -g").stdout?.trim();
+	return root ? fs.lstatSync(path.join(root, "portkeeper"), { throwIfNoEntry: false }) : undefined;
+}
+
+function linkCommand() {
+	const existing = npmPackage();
+	if (existing && !existing.isSymbolicLink()) return "another npm package named portkeeper is installed. Run npm rm -g portkeeper, then install again";
+	const result = npm("link");
+	if (result.status !== 0) return `npm link failed:\n${result.stderr}`;
+	fs.rmSync(path.join(npm("prefix -g").stdout.trim(), "portkeeper.ps1"), { force: true });
+	return null;
+}
+
+async function uninstall() {
+	await startup("off");
+	await stopWeb();
+	for (const link of Object.values(SKILL_LINKS)) {
+		if (!fs.lstatSync(link, { throwIfNoEntry: false })?.isSymbolicLink()) continue;
+		fs.unlinkSync(link);
+		console.log(`removed ${link}`);
+	}
+	if (npmPackage()?.isSymbolicLink() && npm("rm -g portkeeper").status === 0) console.log("removed the portkeeper command");
+	console.log(`\nYour list of ports is still in ${HOME}. Delete that folder and ${SKILL_DIR} to remove everything.`);
+}
+
 async function install(wanted) {
-	const home = os.homedir();
-	const targets = {
-		"Claude Code, OpenCode": path.join(home, ".claude", "skills"),
-		"Codex, OpenCode": path.join(home, ".agents", "skills"),
-		"Antigravity": path.join(home, ".gemini", "config", "skills"),
-	};
-	for (const [agents, directory] of Object.entries(targets)) {
-		const link = path.join(directory, "portkeeper");
-		fs.mkdirSync(directory, { recursive: true });
+	for (const [agents, link] of Object.entries(SKILL_LINKS)) {
+		fs.mkdirSync(path.dirname(link), { recursive: true });
 		const current = fs.lstatSync(link, { throwIfNoEntry: false });
 		if (current && !current.isSymbolicLink()) {
 			warn(`!  ${agents}: ${link} already exists and is not a link, left untouched`);
@@ -510,12 +538,12 @@ async function install(wanted) {
 		fs.symlinkSync(SKILL_DIR, link, "junction");
 		console.log(`ok ${agents}: ${link}`);
 	}
-	const npm = spawnSync("npm link", { shell: true, cwd: SKILL_DIR, encoding: "utf8" });
-	if (npm.status === 0) {
-		console.log("ok the portkeeper command is available in your terminal");
-	} else {
-		warn(`!  the portkeeper command was not installed (npm link failed):\n${npm.stderr}`);
+	const problem = linkCommand();
+	if (problem) {
+		warn(`!  the portkeeper command was not installed: ${problem}`);
 		process.exitCode = 1;
+	} else {
+		console.log("ok the portkeeper command is available in your terminal");
 	}
 	if (wanted ?? (process.stdin.isTTY && (await askStartup()))) await startup("on");
 	else if (wanted === undefined && !process.stdin.isTTY) console.log("To start the dashboard with Windows, without a window: portkeeper startup on");
@@ -560,6 +588,7 @@ async function main() {
 		}
 		case "startup": return startup(argument);
 		case "install": return install(values["no-startup"] ? false : values.startup);
+		case "uninstall": return uninstall();
 		default: throw new PortkeeperError(`Unknown command: ${command}\n\n${HELP}`);
 	}
 }

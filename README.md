@@ -6,14 +6,13 @@ AI agents always pick the same ports (3000, 8080, 8765...), and a service that i
 
 It works as a skill for **Claude Code, Codex, OpenCode and Antigravity**.
 
-It's a small personal project, so keep in mind:
+![The dashboard: a map of the ports, the list of projects and the details of one service](docs/dashboard.png)
 
-- **Windows only** for now.
-- The dashboard page is in French. Everything else is in English.
+It's a small personal project, and it only works on **Windows** for now.
 
 ## Install
 
-You need Windows and Node 18 or newer. There are no other dependencies.
+You need Windows and Node 18.3 or newer. There are no other dependencies.
 
 ```bat
 git clone https://github.com/ar1hurgit/portkeeper
@@ -23,7 +22,9 @@ node portkeeper.mjs install
 
 This links the folder into each agent and adds the `portkeeper` command. It also asks if you want the dashboard to start with Windows, without a window. You can change your mind later with `portkeeper startup on` or `portkeeper startup off`.
 
-Keep the folder: `git pull` is enough to update. If you move it, run `node portkeeper.mjs install` again.
+Keep the folder, the links point to it. If you move it, run `node portkeeper.mjs install` again.
+
+If you already use the npm package that is also called `portkeeper`, the installer leaves it alone and tells you so. Both use the same command, so you have to pick one.
 
 | Link | Used by |
 |---|---|
@@ -62,6 +63,7 @@ The agent looks at each program's folder, then gives it a name and a short descr
 | `portkeeper web --background` | Opens it without keeping a terminal window |
 | `portkeeper web --stop` | Stops it |
 | `portkeeper startup on` | Starts the dashboard with Windows, without a window |
+| `portkeeper uninstall` | Removes everything except your list of ports |
 
 `get` prints only the port number to standard output, so you can use it in a batch file:
 
@@ -78,6 +80,18 @@ for /f %%p in ('portkeeper get shop/web') do set PORT=%%p
 - **List**: your services, running or not, with a button to open or reserve them.
 - **Details**: what the service does, its program and its folder. You can edit the description, change the port or free it.
 
+## Update
+
+```bat
+git pull
+portkeeper web --stop
+portkeeper web --background
+```
+
+The last two lines restart the dashboard if it runs in the background. Without them it keeps running the old version.
+
+If you manage Node with fnm, Volta or nvm, changing Node version can break the `portkeeper` command and the start with Windows. Run `node portkeeper.mjs install` again to fix both.
+
 ## Good to know
 
 - Ports are picked at random between 10000 and 32767. Portkeeper skips the ones that are reserved, in use, seen recently or blocked by Windows (Hyper-V, WSL).
@@ -87,4 +101,12 @@ for /f %%p in ('portkeeper get shop/web') do set PORT=%%p
 
 ## Uninstall
 
-Run `portkeeper startup off` and `portkeeper web --stop`. Delete the three links above and `%USERPROFILE%\.portkeeper`, then run `npm rm -g portkeeper`.
+```bat
+portkeeper uninstall
+```
+
+This stops the dashboard and removes the links, the command and the start with Windows. Your list of ports stays in `%USERPROFILE%\.portkeeper`: delete that folder, and this one, if you don't need them anymore.
+
+## License
+
+[MIT](LICENSE)

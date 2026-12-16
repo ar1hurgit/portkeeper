@@ -1,12 +1,12 @@
 <!doctype html>
-<html lang="fr" data-theme="noir">
+<html lang="en" data-theme="dark">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Portkeeper</title>
 <link rel="icon" href="data:,">
 <script>
-	document.documentElement.dataset.theme = localStorage.getItem("theme") === "clair" ? "clair" : "noir";
+	document.documentElement.dataset.theme = localStorage.getItem("theme") === "light" ? "light" : "dark";
 </script>
 <style>
 :root {
@@ -15,7 +15,7 @@
 	--ink: #ededed; --sec: #a9a9af; --mute: #8e8e95; --other: #76767f;
 	--online: #3fb56f; --reserved: #7aa2f7; --zone: #7aa2f729; --danger: #f07a7a;
 }
-[data-theme="clair"] {
+[data-theme="light"] {
 	color-scheme: light;
 	--bg: #fafafa; --panel: #fff; --raised: #f0f0f2; --pick: #e3ebfd; --line: #18181b26;
 	--ink: #18181b; --sec: #52525b; --mute: #6b6b73; --other: #7c7c85;
@@ -163,37 +163,37 @@ form .actions { margin-top: 0; }
 </head>
 <body>
 <div class="app">
-	<nav class="menu" aria-label="Filtres">
+	<nav class="menu" aria-label="Filters">
 		<h1>Portkeeper</h1>
-		<label class="search"><span class="sr">Rechercher un port, un projet ou un programme</span><input id="search" type="search" placeholder="Port, projet, programme"><kbd aria-hidden="true">/</kbd></label>
+		<label class="search"><span class="sr">Search for a port, a project or a program</span><input id="search" type="search" placeholder="Port, project, program"><kbd aria-hidden="true">/</kbd></label>
 		<ul id="filters"></ul>
-		<div id="projects-box"><h2>Projets</h2><ul id="projects"></ul></div>
-		<h2>Le reste</h2>
+		<div id="projects-box"><h2>Projects</h2><ul id="projects"></ul></div>
+		<h2>Everything else</h2>
 		<ul id="rest"></ul>
 		<button id="theme" type="button"></button>
 	</nav>
 	<main>
-		<section class="map" aria-label="Carte des ports">
-			<div class="strip" id="strip" tabindex="0" role="slider" aria-label="Port choisi, flèches gauche et droite pour passer au suivant" aria-valuemin="0" aria-valuemax="65535"></div>
+		<section class="map" aria-label="Port map">
+			<div class="strip" id="strip" tabindex="0" role="slider" aria-label="Selected port, left and right arrows to move to the next one" aria-valuemin="0" aria-valuemax="65535"></div>
 			<div class="axis" id="axis" aria-hidden="true"></div>
 			<div class="legend">
-				<span class="key mine">Réservé, en ligne</span>
-				<span class="key mine off">Réservé, éteint</span>
-				<span class="key">Non réservé, en ligne</span>
-				<span class="key off">Non réservé, éteint</span>
-				<span class="key area">Nouveaux ports</span>
-				<span class="key hatch" id="blocked-key">Bloqué par Windows</span>
-				<span class="zoom"><span id="zoom-text"></span><button id="unzoom" type="button">Tout voir</button></span>
+				<span class="key mine">Reserved, online</span>
+				<span class="key mine off">Reserved, offline</span>
+				<span class="key">Not reserved, online</span>
+				<span class="key off">Not reserved, offline</span>
+				<span class="key area">New ports</span>
+				<span class="key hatch" id="blocked-key">Blocked by Windows</span>
+				<span class="zoom"><span id="zoom-text"></span><button id="unzoom" type="button">Show all</button></span>
 			</div>
 		</section>
 		<p id="error" role="alert" hidden></p>
 		<table>
-			<thead><tr><th>Port</th><th>Service</th><th>État</th><th>Programme</th><th>Description</th><th><span class="sr">Action</span></th></tr></thead>
+			<thead><tr><th>Port</th><th>Service</th><th>State</th><th>Program</th><th>Description</th><th><span class="sr">Action</span></th></tr></thead>
 			<tbody id="list"></tbody>
 		</table>
-		<p class="empty" id="empty">Lecture des ports…</p>
+		<p class="empty" id="empty">Reading the ports…</p>
 	</main>
-	<aside class="detail none" id="panel" aria-label="Fiche du port"><button id="close" type="button">Fermer</button><div id="detail"></div></aside>
+	<aside class="detail none" id="panel" aria-label="Port details"><button id="close" type="button">Close</button><div id="detail"></div></aside>
 </div>
 <script>
 const MAX_PORT = 65535;
@@ -209,13 +209,13 @@ const isApp = (row) => row.name === null && !DEV_PROGRAM.test(row.program);
 const projectOf = (row) => row.name?.split("/")[0];
 
 const FILTERS = {
-	all: ["Tous", (row) => !isApp(row)],
-	on: ["En ligne", (row) => !isApp(row) && !isOff(row)],
-	off: ["Éteints", (row) => !isApp(row) && isOff(row)],
-	reserved: ["Réservés", (row) => row.name !== null],
-	loose: ["Non réservés", (row) => !isApp(row) && row.name === null],
+	all: ["All", (row) => !isApp(row)],
+	on: ["Online", (row) => !isApp(row) && !isOff(row)],
+	off: ["Offline", (row) => !isApp(row) && isOff(row)],
+	reserved: ["Reserved", (row) => row.name !== null],
+	loose: ["Not reserved", (row) => !isApp(row) && row.name === null],
 };
-const APPS = ["Windows et applis", isApp];
+const APPS = ["Windows and apps", isApp];
 
 let data = { rows: [], blocked: [], range: [0, 0] };
 let view = "all";
@@ -227,7 +227,7 @@ let drag = null;
 let refreshFailed = false;
 
 const $ = (id) => document.getElementById(id);
-const number = (value) => String(value).replace(/\B(?=(\d{3})+$)/g, "\u202f");
+const number = (value) => String(value).replace(/\B(?=(\d{3})+$)/g, ",");
 const zoomed = () => zoom[0] !== 0 || zoom[1] !== MAX_PORT;
 const inZoom = (row) => row.port >= zoom[0] && row.port <= zoom[1];
 const percent = (port) => `${((port - zoom[0]) / (zoom[1] - zoom[0])) * 100}%`;
@@ -251,19 +251,19 @@ function fill(box, nodes) {
 }
 
 function ago(date) {
-	if (!date) return "jamais";
+	if (!date) return "never";
 	const minutes = Math.round((Date.now() - new Date(date)) / 60000);
-	const format = new Intl.RelativeTimeFormat("fr", { numeric: "auto" });
-	if (minutes < 1) return "à l'instant";
+	const format = new Intl.RelativeTimeFormat("en", { numeric: "auto" });
+	if (minutes < 1) return "just now";
 	if (minutes < 60) return format.format(-minutes, "minute");
 	if (minutes < 1440) return format.format(-Math.round(minutes / 60), "hour");
 	return format.format(-Math.round(minutes / 1440), "day");
 }
 
 function stateText(row) {
-	if (!isOff(row)) return "En ligne";
-	if (row.state === "seen") return `Vu ${ago(row.lastSeen)}`;
-	return row.lastSeen ? `Éteint, ${ago(row.lastSeen)}` : "Jamais lancé";
+	if (!isOff(row)) return "Online";
+	if (row.state === "seen") return `Seen ${ago(row.lastSeen)}`;
+	return row.lastSeen ? `Offline, ${ago(row.lastSeen)}` : "Never started";
 }
 
 function testOf(key) {
@@ -307,11 +307,11 @@ function mapFlag() {
 	const row = data.rows.find((r) => r.port === (hovered ?? (pointer === null ? selected : null)));
 	if (row && inZoom(row)) {
 		const near = pointer === null ? 0 : data.rows.filter((r) => r !== row && Math.abs(r.port - row.port) < portsIn(3)).length;
-		return [row.port, `${row.port} ${row.name ?? row.program}${near ? `, et ${near} tout près` : ""}`];
+		return [row.port, `${row.port} ${row.name ?? row.program}${near ? `, and ${near} close by` : ""}`];
 	}
 	if (pointer === null) return null;
 	const range = blockedAt(pointer);
-	return [pointer, range ? `${range[0]} à ${range[1]}, bloqué par Windows` : `Rien vers ${number(pointer)}`];
+	return [pointer, range ? `${range[0]} to ${range[1]}, blocked by Windows` : `Nothing around ${number(pointer)}`];
 }
 
 function drawMap() {
@@ -347,7 +347,7 @@ function drawMap() {
 	$("axis").replaceChildren(...marks);
 	$("blocked-key").hidden = data.blocked.length === 0;
 	$("unzoom").hidden = !zoomed();
-	$("zoom-text").textContent = zoomed() ? `Ports ${number(zoom[0])} à ${number(zoom[1])}` : "Glisse sur la carte pour zoomer";
+	$("zoom-text").textContent = zoomed() ? `Ports ${number(zoom[0])} to ${number(zoom[1])}` : "Drag on the map to zoom in";
 	for (const row of $("list").children) row.classList.toggle("hot", Number(row.dataset.port) === hovered);
 }
 
@@ -358,14 +358,14 @@ function drawList() {
 		const pick = keyed(el("button", { type: "button", className: "num", textContent: row.port, "aria-pressed": row.port === selected }), `row-${row.port}`);
 		let action = null;
 		if (row.name && !isOff(row)) action = openLink(row, "btn");
-		if (!row.name && !isApp(row)) action = el("button", { type: "button", className: "btn", textContent: "Réserver", onclick: (event) => {
+		if (!row.name && !isApp(row)) action = el("button", { type: "button", className: "btn", textContent: "Reserve", onclick: (event) => {
 			event.stopPropagation();
 			select(row.port);
 			$("name").focus();
 		} });
 		const node = el("tr", { className: row.port === selected ? "sel" : "", onclick: () => select(row.port), onpointerenter: (event) => event.pointerType === "mouse" && hover(row.port), onpointerleave: () => hover(null) },
 			el("td", {}, pick),
-			el("td", { className: row.name ? "" : "mute", textContent: row.name ?? "Non réservé", title: row.name ?? "" }),
+			el("td", { className: row.name ? "" : "mute", textContent: row.name ?? "Not reserved", title: row.name ?? "" }),
 			el("td", {}, el("i", { className: isOff(row) ? "dot" : "dot on", "aria-hidden": true }), stateText(row)),
 			el("td", { textContent: row.program ?? "", title: row.program ?? "" }),
 			el("td", {}, el("span", { className: "about", textContent: row.description ?? "" })),
@@ -374,47 +374,47 @@ function drawList() {
 		return node;
 	}));
 	$("empty").hidden = rows.length > 0;
-	$("empty").textContent = zoomed() ? "Aucun port dans cette partie de la carte." : "Aucun port ne correspond.";
+	$("empty").textContent = zoomed() ? "No port in this part of the map." : "No matching port.";
 }
 
 function openLink(row, className) {
-	return el("a", { className: `link ${className}`, href: `http://localhost:${row.port}`, target: "_blank", rel: "noreferrer", textContent: "Ouvrir", onclick: (event) => event.stopPropagation() });
+	return el("a", { className: `link ${className}`, href: `http://localhost:${row.port}`, target: "_blank", rel: "noreferrer", textContent: "Open", onclick: (event) => event.stopPropagation() });
 }
 
 function drawDetail() {
 	const row = data.rows.find((r) => r.port === selected);
 	$("panel").classList.toggle("none", !row);
 	if (!row) {
-		$("detail").replaceChildren(el("p", { className: "mute", textContent: "Choisis un port dans la liste ou sur la carte." }));
+		$("detail").replaceChildren(el("p", { className: "mute", textContent: "Pick a port in the list or on the map." }));
 		return;
 	}
 	const field = (label, value) => value ? el("div", {}, el("dt", { textContent: label }), el("dd", { textContent: value })) : null;
 	const button = (label, className, onclick) => el("button", { type: "button", textContent: label, className, onclick });
 	$("detail").replaceChildren(
-		el("p", { className: "state" }, el("i", { className: isOff(row) ? "dot" : "dot on", "aria-hidden": true }), `${stateText(row)}, ${row.name ? "réservé" : "non réservé"}`),
+		el("p", { className: "state" }, el("i", { className: isOff(row) ? "dot" : "dot on", "aria-hidden": true }), `${stateText(row)}, ${row.name ? "reserved" : "not reserved"}`),
 		el("p", { className: "number", textContent: row.port }),
 		el("h2", { textContent: row.name ?? row.program }),
 		el("div", { className: "actions" },
 			isOff(row) ? null : openLink(row, "primary"),
-			button("Copier l'adresse", "", async (event) => {
+			button("Copy address", "", async (event) => {
 				await navigator.clipboard.writeText(`http://localhost:${row.port}`);
-				event.target.textContent = "Copié";
+				event.target.textContent = "Copied";
 			})),
 		...(row.name ? [about(row)] : []),
 		el("dl", {},
-			field("Programme", row.name && row.program && `${row.program}${row.pid ? ` (pid ${row.pid})` : ""}`),
+			field("Program", row.name && row.program && `${row.program}${row.pid ? ` (pid ${row.pid})` : ""}`),
 			field("Pid", !row.name && row.pid && String(row.pid)),
-			field("Dossier", row.dir),
-			field("Réservé le", row.created && new Date(row.created).toLocaleDateString("fr", { dateStyle: "long" }))),
+			field("Folder", row.dir),
+			field("Reserved on", row.created && new Date(row.created).toLocaleDateString("en", { dateStyle: "long" }))),
 		row.name ? el("div", { className: "actions quiet" },
-			button("Changer de port", "", () => confirm(`Donner un autre port à ${row.name} ?\n\nSa config devra être mise à jour avec le nouveau.`) && act("move", { name: row.name })),
-			button("Libérer", "danger", () => confirm(`Supprimer la réservation de ${row.name} ?\n\nLe port ${row.port} pourra être donné à un autre service.`) && act("free", { name: row.name }))) : reserveForm(row));
+			button("Change port", "", () => confirm(`Give ${row.name} another port?\n\nYou will need to update its config.`) && act("move", { name: row.name })),
+			button("Free port", "danger", () => confirm(`Remove the reservation of ${row.name}?\n\nPort ${row.port} can then be given to another service.`) && act("free", { name: row.name }))) : reserveForm(row));
 }
 
 function descriptionField(value = "") {
 	return [
-		el("label", { htmlFor: "description", textContent: "À quoi il sert" }),
-		el("textarea", { id: "description", maxLength: 500, value, placeholder: "Ex. traduit la voix en direct et affiche le texte" }),
+		el("label", { htmlFor: "description", textContent: "What it does" }),
+		el("textarea", { id: "description", maxLength: 500, value, placeholder: "e.g. Takes the orders and sends them to the kitchen" }),
 	];
 }
 
@@ -425,22 +425,22 @@ function about(row) {
 			event.preventDefault();
 			act("describe", { name: row.name, description: $("description").value });
 		} }, ...descriptionField(row.description), el("div", { className: "actions" },
-			el("button", { className: "primary", textContent: "Enregistrer" }),
-			el("button", { type: "button", textContent: "Annuler", onclick: drawDetail }))));
+			el("button", { className: "primary", textContent: "Save" }),
+			el("button", { type: "button", textContent: "Cancel", onclick: drawDetail }))));
 		$("description").focus();
 	};
 	box.append(el("p", { className: "about" },
-		el("span", { className: row.description ? "" : "mute", textContent: row.description || "Pas encore de description." }), " ",
-		el("button", { type: "button", className: "text", textContent: row.description ? "Modifier" : "Ajouter", "aria-label": row.description ? "Modifier la description" : "Ajouter une description", onclick: edit })));
+		el("span", { className: row.description ? "" : "mute", textContent: row.description || "No description yet." }), " ",
+		el("button", { type: "button", className: "text", textContent: row.description ? "Edit" : "Add", "aria-label": row.description ? "Edit the description" : "Add a description", onclick: edit })));
 	return box;
 }
 
 function reserveForm(row) {
-	const input = el("input", { id: "name", placeholder: "projet/service", required: true, autocomplete: "off", spellcheck: false });
+	const input = el("input", { id: "name", placeholder: "project/service", required: true, autocomplete: "off", spellcheck: false });
 	return el("form", { onsubmit: (event) => {
 		event.preventDefault();
 		act("reserve", { name: input.value.trim(), port: row.port, description: $("description").value });
-	} }, el("label", { htmlFor: "name", textContent: "Réserver ce port pour" }), input, ...descriptionField(), el("button", { className: "primary", textContent: "Réserver" }));
+	} }, el("label", { htmlFor: "name", textContent: "Reserve this port for" }), input, ...descriptionField(), el("button", { className: "primary", textContent: "Reserve" }));
 }
 
 function draw() {
@@ -482,7 +482,7 @@ async function request(url, options) {
 	try {
 		response = await fetch(url, options);
 	} catch {
-		throw new Error("Portkeeper ne répond plus. Relance « portkeeper web ».");
+		throw new Error("Portkeeper stopped responding. Run portkeeper web again.");
 	}
 	const body = await response.json();
 	if (!response.ok) throw new Error(body.error);
@@ -541,7 +541,7 @@ function setZoom(from, to) {
 }
 
 function showTheme() {
-	$("theme").textContent = document.documentElement.dataset.theme === "noir" ? "Thème clair" : "Thème sombre";
+	$("theme").textContent = document.documentElement.dataset.theme === "dark" ? "Light theme" : "Dark theme";
 }
 
 $("strip").addEventListener("pointerdown", (event) => {
@@ -580,7 +580,7 @@ document.addEventListener("keydown", (event) => {
 	$("search").focus();
 });
 $("theme").addEventListener("click", () => {
-	const theme = document.documentElement.dataset.theme === "noir" ? "clair" : "noir";
+	const theme = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
 	document.documentElement.dataset.theme = theme;
 	localStorage.setItem("theme", theme);
 	showTheme();

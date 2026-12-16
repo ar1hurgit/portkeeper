@@ -1,0 +1,73 @@
+name: test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-2022, node: 18 }
+          - { os: windows-2025, node: 24 }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+      - run: npm test
+
+  install:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-2022, node: 18.3.0 }
+          - { os: windows-2025, node: 24 }
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+      - name: Install
+        run: node portkeeper.mjs install --startup
+      - name: Use the command from a locked down PowerShell
+        run: |
+          $port = powershell -NoProfile -ExecutionPolicy Restricted -Command "portkeeper get shop/web --desc 'The shop'"
+          if ($LASTEXITCODE -ne 0 -or "$port" -notmatch '^\d+$') { throw "unexpected output: $port" }
+          $again = cmd /c "portkeeper get shop/web"
+          if ($again -ne $port) { throw "$again is not $port" }
+      - name: Check the links, the dashboard and the startup entry
+        run: |
+          foreach ($folder in '.claude\skills', '.agents\skills', '.gemini\config\skills') {
+            if (-not (Test-Path "$HOME\$folder\portkeeper\SKILL.md")) { throw "missing link in $folder" }
+          }
+          $web = ((portkeeper list --json | ConvertFrom-Json) | Where-Object name -eq 'portkeeper/web').port
+          if ((Invoke-WebRequest "http://localhost:$web/").StatusCode -ne 200) { throw 'no dashboard' }
+          (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run').Portkeeper
+      - name: Start it the way Windows does
+        run: |
+          portkeeper web --stop
+          $command = (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run').Portkeeper
+          $file, $arguments = $command -split ' ', 2
+          Start-Process $file -ArgumentList $arguments
+          $web = ((portkeeper list --json | ConvertFrom-Json) | Where-Object name -eq 'portkeeper/web').port
+          foreach ($i in 1..30) { try { Invoke-WebRequest "http://localhost:$web/" | Out-Null; exit 0 } catch { Start-Sleep 1 } }
+          throw 'the startup command did not start the dashboard'
+      - name: Uninstall
+        run: |
+          node portkeeper.mjs uninstall
+          if (Test-Path "$HOME\.claude\skills\portkeeper") { throw 'link left behind' }
+          if (Get-Command portkeeper -ErrorAction SilentlyContinue) { throw 'command left behind' }
+          if (-not (Test-Path SKILL.md)) { throw 'the source folder was deleted' }
