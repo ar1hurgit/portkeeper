@@ -23,9 +23,15 @@ const portkeeper = (...args) =>
 			resolve({ code: error?.code ?? 0, out: stdout.trim(), err: stderr.trim() }));
 	});
 
+const urlIn = (output) => output.match(/http:\S+/)[0].replace("localhost", "127.0.0.1");
+
 async function listen(t) {
 	const server = net.createServer();
-	await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+	const listening = () => new Promise((resolve) => {
+		server.once("listening", () => resolve(true)).once("error", () => resolve(false));
+		server.listen(33_000 + Math.floor(Math.random() * 10_000), "127.0.0.1");
+	});
+	while (!(await listening()));
 	t.after(() => server.close());
 	return server.address().port;
 }
@@ -70,7 +76,7 @@ test("the dashboard reserves and frees, but refuses other websites", async (t) =
 	const occupied = await listen(t);
 	const child = spawn(process.execPath, [CLI, "web", "--no-open"], { env: { ...process.env, PORTKEEPER_HOME: home } });
 	t.after(() => child.kill());
-	const url = await new Promise((resolve) => child.stdout.on("data", (data) => resolve(String(data).match(/http:\S+/)[0])));
+	const url = await new Promise((resolve) => child.stdout.on("data", (data) => resolve(urlIn(String(data)))));
 	const post = (action, body, headers = {}) =>
 		fetch(`${url}/api/${action}`, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) });
 	const find = async () => (await (await fetch(`${url}/api/ports`)).json()).rows.find((r) => r.port === occupied);
@@ -108,7 +114,7 @@ test("discover lists unnamed services, and the first get offers it only once", a
 });
 
 test("the dashboard runs in the background and stops", async () => {
-	const url = (await portkeeper("web", "--background", "--no-open")).out.match(/http:\S+/)[0];
+	const url = urlIn((await portkeeper("web", "--background", "--no-open")).out);
 	assert.equal((await fetch(url)).status, 200);
 	assert.match((await portkeeper("web", "--stop")).out, /stopped/);
 	await assert.rejects(fetch(url));
